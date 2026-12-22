@@ -13,7 +13,7 @@ extension AppDelegate: NSApplicationDelegate {
         configure(with: AppLibraryMain())
         MenuProtectionBanner.shared.observe(context.tunnelObservable.networkProtection, settings: macSettings)
         context.onApplicationActive()
-        if #available(macOS 27, *), !AppCommandLine.contains(.uiTesting),
+        if #available(macOS 26, *), !AppCommandLine.contains(.uiTesting),
            let guardDriver = MacNetworkGuard(),
            let coordinator = context.tunnelObservable.networkProtection {
             Task { [context] in

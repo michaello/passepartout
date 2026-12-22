@@ -48,14 +48,14 @@ struct KillSwitchTests {
     private let app = "com.example.Offline"
 
     init() throws {
-        if #available(macOS 27, *) {
+        if #available(macOS 26, *) {
             filter.providerConfiguration = try NetworkGuardPrototypeConfiguration.lockdown(app: app)
         }
         coordinator.updateTunnel(.connected)
         coordinator.observePacketGuard(.armed)
     }
 
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     private func refresh() async {
         let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
                                      version: "1", build: 1, manager: filter)
@@ -67,7 +67,7 @@ struct KillSwitchTests {
         #expect(coordinator.tunnel == .connected)
     }
 
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     @Test
     func disablingRetainsVPNAndStaysOff() async {
         let configuration = filter.providerConfiguration
@@ -87,7 +87,7 @@ struct KillSwitchTests {
         #expect(coordinator.takeActivationRequest())
     }
 
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     @Test
     func cancelPreservesGuardAndDisableOverridesPendingEnable() async {
         coordinator.requestPacketGuardDeactivation(confirmed: false)
@@ -103,7 +103,7 @@ struct KillSwitchTests {
         #expect(filter.writes == [false])
     }
 
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     @Test
     func disableDuringLoadWinsBeforeActivation() async {
         coordinator.observePacketGuard(.off)
@@ -120,7 +120,7 @@ struct KillSwitchTests {
         #expect(filter.writes.isEmpty)
     }
 
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     @Test
     func foreignFilterIsNeverDisabled() async {
         filter.providerConfiguration?.filterPacketProviderBundleIdentifier = "com.example.Other"
@@ -131,7 +131,7 @@ struct KillSwitchTests {
         #expect(coordinator.enforcement == .failed)
     }
 
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     @Test(arguments: FilterPreferences.Failure.allCases)
     private func failureNeverClaimsOff(_ failure: FilterPreferences.Failure) async {
         filter.failure = failure

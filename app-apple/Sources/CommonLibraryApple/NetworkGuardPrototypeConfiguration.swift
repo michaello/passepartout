@@ -6,7 +6,7 @@ import Network
 import NetworkExtension
 
 /// Configuration shared by the macOS installer and the standalone policy tests.
-@available(macOS 27.0, *)
+@available(macOS 26.0, *)
 public enum NetworkGuardPrototypeConfiguration {
     public enum ConfigurationError: Error {
         case invalidApplicationIdentifier

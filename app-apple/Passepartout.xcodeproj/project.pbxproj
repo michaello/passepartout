@@ -1652,7 +1652,7 @@
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
 				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
-				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CFG_GUARD_ID)";
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				SDKROOT = macosx;
@@ -1673,7 +1673,7 @@
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
 				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
-				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CFG_GUARD_ID)";
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				SDKROOT = macosx;
@@ -1694,7 +1694,7 @@
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
 				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
-				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CFG_GUARD_ID)";
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				SDKROOT = macosx;

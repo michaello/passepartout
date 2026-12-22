@@ -204,7 +204,7 @@ for length in 0..<256 {
 }
 print("NetworkGuardPolicy: \(checks) checks passed; no live enforcement or persistence claim")
 
-if #available(macOS 27.0, *) {
+if #available(macOS 26.0, *) {
     let endpoint = try NetworkGuardPrototypeConfiguration.Endpoint(address: "198.51.100.4", transport: .udp, port: 1194)
     let configuration = try NetworkGuardPrototypeConfiguration.make(applicationBundleIdentifier: "com.test.Passepartout", endpoints: [endpoint], expiresAt: Date().addingTimeInterval(60))
     check(configuration.filterPackets && !configuration.filterSockets, "Prototype must request only packet filtering")

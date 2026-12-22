@@ -19,7 +19,7 @@ extension NEFilterManager: PacketGuardPreferences {}
 
 /// Only the build containing the signed packet filter opts into this lifecycle.
 /// The filter stays enabled while the tunnel is up. A status callback never opens the firewall.
-@available(macOS 27, *)
+@available(macOS 26, *)
 @MainActor
 public final class MacNetworkGuard {
     private typealias Config = NetworkGuardPrototypeConfiguration

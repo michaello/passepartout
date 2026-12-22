@@ -80,7 +80,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         context.log(.app, .notice, "Start PTP")
         try await context.start(isInteractive: isInteractive)
 #if os(macOS)
-        if #available(macOS 27, *), let interface = virtualInterface,
+        if #available(macOS 26, *), let interface = virtualInterface,
            let index = UInt32(exactly: interface.index) {
             guardTunnel.start(name: interface.name, index: index)
         }

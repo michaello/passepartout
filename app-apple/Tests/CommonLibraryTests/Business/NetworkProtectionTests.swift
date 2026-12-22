@@ -19,7 +19,7 @@ struct NetworkProtectionTests {
     }
 
 #if os(macOS)
-    @available(macOS 27, *)
+    @available(macOS 26, *)
     @Test
     func guardBindsOnlyToNumericWireGuardTransport() throws {
         var local = WireGuard.LocalInterface.Builder(privateKey: Data(repeating: 1, count: 32).base64EncodedString())
