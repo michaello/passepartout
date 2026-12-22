@@ -5,8 +5,7 @@ import Foundation
 import Network
 import NetworkExtension
 
-/// Configuration for the isolated enforcement prototype. This does not install,
-/// save, enable, or claim to verify a filter. It is not a production arming driver.
+/// Configuration shared by the macOS installer and the standalone policy tests.
 @available(macOS 27.0, *)
 public enum NetworkGuardPrototypeConfiguration {
     public enum ConfigurationError: Error {
@@ -37,10 +36,22 @@ public enum NetworkGuardPrototypeConfiguration {
         }
     }
 
-    /// A future installation driver can assign the result to
-    /// NEFilterManager.providerConfiguration. A saved filter configuration alone
-    /// does not establish active enforcement, boot persistence, or crash behavior.
-    /// The prototype has no authorized inner-tunnel path and can block VPN traffic.
+    /// Explicit deny mode for an absent or unsupported profile. Never allow DNS
+    /// outside the VPN to resolve a server name.
+    static func lockdown(app: String) throws -> NEFilterProviderConfiguration {
+        let config = NEFilterProviderConfiguration()
+        config.filterPackets = true
+        config.filterSockets = false
+        config.filterPacketProviderBundleIdentifier = try providerBundleIdentifier(for: app)
+        config.vendorConfiguration = [
+            "schemaVersion": 1, "lockdown": true,
+            "expiresAt": Date.distantFuture.timeIntervalSince1970,
+            "generation": UUID().uuidString,
+            "endpointExceptions": [[String: Any]]()
+        ]
+        return config
+    }
+
     public static func make(
         applicationBundleIdentifier: String,
         endpoints: [Endpoint],

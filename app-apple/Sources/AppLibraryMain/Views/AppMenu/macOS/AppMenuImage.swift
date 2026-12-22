@@ -15,7 +15,13 @@ public struct AppMenuImage: View {
     }
 
     public var body: some View {
-        ThemeMenuImage(status.imageName)
+        if let notice = MenuProtectionNotice(tunnel.networkProtection) {
+            Image(systemName: notice.symbol)
+                .accessibilityLabel(notice.title)
+                .help(notice.detail)
+        } else {
+            ThemeMenuImage(status.imageName)
+        }
     }
 }
 

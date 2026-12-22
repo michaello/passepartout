@@ -1,8 +1,14 @@
 CFG_APP_ID = com.algoritmico.mac.Passepartout
 CFG_GUARD_ID = $(CFG_APP_ID).NetworkGuard
+CFG_GUARD_ENTITLEMENT = content-filter-provider-systemextension
 // Packaging is opt-in until signing, approval and enforcement are verified.
 CFG_EMBED_NETWORK_GUARD = NO
 CFG_ENTITLEMENTS = Passepartout/App/AppMac.entitlements
 CFG_TUNNEL_INFO_PLIST = Passepartout/Tunnel/TunnelMac.plist
 CFG_TUNNEL_ENTITLEMENT = $(CFG_TUNNEL_ENTITLEMENT_BASE)-systemextension
-CFG_SWIFT_FLAGS = PP_BUILD_MAC
+CFG_USE_TUNNEL_APPEX = NO
+CFG_BUILD_FLAGS_NO = PP_BUILD_MAC
+CFG_SWIFT_FLAGS = $(CFG_BUILD_FLAGS_$(CFG_USE_TUNNEL_APPEX))
+CFG_EXCLUDE_NO = PartoutNative.framework
+CFG_RUNPATH_NO = @executable_path/../Library/SystemExtensions/$(CFG_TUNNEL_ID).systemextension/Contents/Frameworks
+CFG_RUNPATH_YES = @executable_path/../Frameworks

@@ -6,13 +6,13 @@ import Observation
 import Partout
 
 /// Saved intent, verified enforcement, and tunnel reachability are separate facts.
-/// No production arming driver is supplied until the platform acceptance tests pass.
 @MainActor @Observable
 public final class NetworkProtectionCoordinator {
     public enum Enforcement: Sendable {
         case unavailable
         case installing
         case armed
+        case lockdown
         case failed
     }
 
@@ -57,10 +57,20 @@ public final class NetworkProtectionCoordinator {
         }
     }
 
+    // The independent Mac filter also protects existing profiles without rewriting
+    // their saved packet tunnel settings or changing the user's selected server.
+    private var monitoringPacketGuard = false
+
+    func observePacketGuard(_ state: Enforcement) {
+        monitoringPacketGuard = true
+        enforcement = state
+    }
+
     public var status: Status {
-        guard policy == .requireVPN else {
+        guard monitoringPacketGuard || policy == .requireVPN else {
             return tunnel == .connected ? .vpnConnected : .unprotected
         }
+        if enforcement == .lockdown { return .networkBlocked }
         guard enforcement == .armed else { return .protectionUnavailable }
         return tunnel == .connected ? .vpnConnected : .networkBlocked
     }

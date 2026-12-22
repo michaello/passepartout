@@ -5,7 +5,7 @@
     <key>NetworkExtension</key>
     <dict>
         <key>NEMachServiceName</key>
-        <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+        <string>$(CFG_GROUP_ID).NetworkGuard</string>
         <key>NEProviderClasses</key>
         <dict>
             <key>com.apple.networkextension.filter-packet</key>

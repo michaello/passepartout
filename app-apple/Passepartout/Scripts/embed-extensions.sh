@@ -64,7 +64,15 @@ if [ "$PLATFORM_NAME" = "$platform_mac" ] && [ "$CONFIGURATION" = "$sysex_cfg" ]
     sysex_src="${BUILT_PRODUCTS_DIR}/${CFG_TUNNEL_ID}.systemextension"
     guard_src="${BUILT_PRODUCTS_DIR}/${guard_id}.systemextension"
     sysex_dst="${app_root}/Contents/Library/SystemExtensions"
-    require_bundle "$sysex_src"
+    use_appex="${CFG_USE_TUNNEL_APPEX:-NO}"
+    case "$use_appex" in
+        YES)
+            require_bundle "$appex_src"
+            [ "${CFG_SWIFT_FLAGS:-}" != PP_BUILD_MAC ] || fail "App extension requires app group storage"
+            ;;
+        NO) require_bundle "$sysex_src" ;;
+        *) fail "Invalid tunnel packaging setting" ;;
+    esac
     if [ "$embed_guard" = YES ]; then
         require_bundle "$guard_src"
         actual_guard_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$guard_src/Contents/Info.plist")
@@ -72,7 +80,15 @@ if [ "$PLATFORM_NAME" = "$platform_mac" ] && [ "$CONFIGURATION" = "$sysex_cfg" ]
     fi
 
     copy_bundle "$login_src" "${app_root}/Contents/Library/LoginItems/PassepartoutLoginItem.app"
-    copy_bundle "$sysex_src" "${sysex_dst}/${CFG_TUNNEL_ID}.systemextension"
+    tunnel_dst="${sysex_dst}/${CFG_TUNNEL_ID}.systemextension"
+    plugin_dst="${app_root}/Contents/PlugIns/PassepartoutTunnel.appex"
+    if [ "$use_appex" = YES ]; then
+        copy_bundle "$appex_src" "$plugin_dst"
+        rm -rf "$tunnel_dst"
+    else
+        copy_bundle "$sysex_src" "$tunnel_dst"
+        rm -rf "$plugin_dst"
+    fi
     if [ "$embed_guard" = YES ]; then
         copy_bundle "$guard_src" "${sysex_dst}/${guard_id}.systemextension"
     else

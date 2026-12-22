@@ -1364,7 +1364,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(CFG_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Manual;
 				ENABLE_PREVIEWS = YES;
-				EXCLUDED_SOURCE_FILE_NAMES = PartoutNative.framework;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(CFG_EXCLUDE_$(CFG_USE_TUNNEL_APPEX))";
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(BUILT_PRODUCTS_DIR)",
@@ -1381,7 +1381,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
-				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Library/SystemExtensions/$(CFG_TUNNEL_ID).systemextension/Contents/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = "$(CFG_RUNPATH_$(CFG_USE_TUNNEL_APPEX))";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -1650,8 +1650,8 @@
 				EXECUTABLE_NAME = NetworkGuard;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Network Guard Prototype";
-				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Prototype packet filter. Persistence and tunnel authorization are not verified.";
+				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
+				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CFG_GUARD_ID)";
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
@@ -1671,8 +1671,8 @@
 				EXECUTABLE_NAME = NetworkGuard;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Network Guard Prototype";
-				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Prototype packet filter. Persistence and tunnel authorization are not verified.";
+				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
+				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CFG_GUARD_ID)";
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
@@ -1692,8 +1692,8 @@
 				EXECUTABLE_NAME = NetworkGuard;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Network Guard Prototype";
-				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Prototype packet filter. Persistence and tunnel authorization are not verified.";
+				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
+				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CFG_GUARD_ID)";
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";

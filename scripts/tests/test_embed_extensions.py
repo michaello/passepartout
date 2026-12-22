@@ -73,6 +73,18 @@ class EmbedExtensionsTests(unittest.TestCase):
         self.assertTrue(unrelated.exists())
         self.assertTrue((extensions / (self.app_id + ".Tunnel.systemextension")).is_dir())
 
+    def test_switching_tunnel_packaging_keeps_only_one_tunnel_and_the_guard(self):
+        extensions = self.app / "Contents/Library/SystemExtensions"
+        tunnel = extensions / (self.app_id + ".Tunnel.systemextension")
+        plugin = self.app / "Contents/PlugIns/PassepartoutTunnel.appex"
+        for mode in ("NO", "YES", "NO"):
+            result = self.run_script(CFG_EMBED_NETWORK_GUARD="YES", CFG_USE_TUNNEL_APPEX=mode,
+                                     CFG_SWIFT_FLAGS="")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(plugin.is_dir(), mode == "YES")
+            self.assertEqual(tunnel.is_dir(), mode == "NO")
+            self.assertTrue((extensions / self.guard.name).is_dir())
+
     def test_missing_guard_fails_before_embedding_any_bundles(self):
         result = self.run_script(CFG_EMBED_NETWORK_GUARD="YES", CFG_APP_ID="com.example.Missing",
                                  CFG_GUARD_ID="com.example.Missing.NetworkGuard")

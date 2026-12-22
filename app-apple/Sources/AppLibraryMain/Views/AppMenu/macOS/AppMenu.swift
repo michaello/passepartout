@@ -28,6 +28,11 @@ public struct AppMenu: View {
     }
 
     public var body: some View {
+        if let notice = MenuProtectionNotice(tunnel.networkProtection) {
+            Label(notice.title, systemImage: notice.symbol)
+            Text(notice.detail)
+            Divider()
+        }
         versionItem
         updateButton
         Divider()

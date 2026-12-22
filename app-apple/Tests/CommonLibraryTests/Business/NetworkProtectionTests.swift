@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0
 
 import CommonLibrary
+@testable import CommonLibraryApple
 import Foundation
 import Partout
 import Testing
@@ -15,6 +16,68 @@ struct NetworkProtectionTests {
         LocalNetworkProtectionPolicyStore(url: FileManager.default.temporaryDirectory
             .appendingPathComponent("require-vpn-\(UUID())", isDirectory: true)
             .appendingPathComponent("policy.plist"))
+    }
+
+#if os(macOS)
+    @available(macOS 27, *)
+    @Test
+    func guardBindsOnlyToNumericWireGuardTransport() throws {
+        var local = WireGuard.LocalInterface.Builder(privateKey: Data(repeating: 1, count: 32).base64EncodedString())
+        local.addresses = ["10.8.0.2/24"]
+        var peer = WireGuard.RemoteInterface.Builder(publicKey: Data(repeating: 2, count: 32).base64EncodedString())
+        peer.allowedIPs = ["0.0.0.0/0"]
+        func profile(_ endpoint: String) throws -> Profile {
+            peer.endpoint = endpoint
+            let configuration = try WireGuard.Configuration.Builder(interface: local, peers: [peer]).build()
+            let module = WireGuardModule(id: UniqueID(), configuration: configuration)
+            return try Profile.Builder(modules: [module], activatingModules: true).build()
+        }
+        let app = "com.example.VPN"
+        for unavailable in [nil, try profile("vpn.example.test:51820")] {
+            let locked = try MacNetworkGuard.desiredConfiguration(app: app, profile: unavailable)
+            #expect(locked.vendorConfiguration?["lockdown"] as? Bool == true)
+            #expect((locked.vendorConfiguration?["endpointExceptions"] as? NSArray)?.count == 0)
+        }
+        let config = try MacNetworkGuard.configuration(app: app, profile: profile("192.0.2.1:51820"))
+        #expect(config.filterPackets)
+        #expect(!config.filterSockets)
+        #expect(config.filterPacketProviderBundleIdentifier == app + ".NetworkGuard")
+        let settings = try #require(config.vendorConfiguration)
+        #expect(settings["generation"] is String)
+        let endpoints = try #require(settings["endpointExceptions"] as? [[String: Any]])
+        #expect(endpoints.count == 1)
+        #expect(endpoints.first?["address"] as? String == "192.0.2.1")
+        #expect(endpoints.first?["port"] as? Int == 51820)
+        #expect(endpoints.first?["protocolNumber"] as? Int == 17)
+        #expect(throws: NETunnelProtectionError.numericEndpointRequired) {
+            try MacNetworkGuard.configuration(app: app, profile: profile("vpn.example.test:51820"))
+        }
+    }
+#endif
+
+    @Test
+    func packetGuardNeedsFreshEvidenceEvenForExistingProfiles() throws {
+        let store = temporaryStore()
+        let coordinator = NetworkProtectionCoordinator(store: store)
+        #expect(coordinator.status == .unprotected)
+        coordinator.observePacketGuard(.installing)
+        #expect(coordinator.status == .protectionUnavailable)
+        coordinator.observePacketGuard(.armed)
+        #expect(coordinator.status == .networkBlocked)
+        coordinator.updateTunnel(.connected)
+        #expect(coordinator.status == .vpnConnected)
+        coordinator.observePacketGuard(.lockdown)
+        #expect(coordinator.status == .networkBlocked)
+        coordinator.observePacketGuard(.armed)
+        coordinator.updateTunnel(.reconnecting)
+        #expect(coordinator.status == .networkBlocked)
+        coordinator.observePacketGuard(.unavailable)
+        #expect(coordinator.status == .protectionUnavailable)
+        coordinator.updateTunnel(.disconnected)
+        #expect(coordinator.status == .protectionUnavailable)
+        coordinator.observePacketGuard(.failed)
+        #expect(coordinator.status == .protectionUnavailable)
+        #expect(try store.load() == .disabled)
     }
 
     @Test

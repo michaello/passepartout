@@ -11,7 +11,18 @@ import SwiftUI
 extension AppDelegate: NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         configure(with: AppLibraryMain())
+        MenuProtectionBanner.shared.observe(context.tunnelObservable.networkProtection)
         context.onApplicationActive()
+        if #available(macOS 27, *), !AppCommandLine.contains(.uiTesting),
+           let guardDriver = MacNetworkGuard(),
+           let coordinator = context.tunnelObservable.networkProtection {
+            Task { [context] in
+                await guardDriver.monitor(coordinator: coordinator) {
+                    guard let id = context.tunnelObservable.activeProfiles.keys.first else { return nil }
+                    return context.profileObservable.profile(withId: id)
+                }
+            }
+        }
         if macSettings.isStartedFromLoginItem {
             AppWindow.shared.isVisible = false
         }
