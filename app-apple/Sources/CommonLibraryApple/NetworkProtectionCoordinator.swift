@@ -59,7 +59,18 @@ public final class NetworkProtectionCoordinator {
 
     // The independent Mac filter also protects existing profiles without rewriting
     // their saved packet tunnel settings or changing the user's selected server.
-    private var monitoringPacketGuard = false
+    public private(set) var monitoringPacketGuard = false
+    private var enableRequested = false
+
+    public func requestPacketGuardActivation() {
+        guard monitoringPacketGuard, status == .protectionUnavailable else { return }
+        enableRequested = true
+    }
+
+    func takeActivationRequest() -> Bool {
+        defer { enableRequested = false }
+        return enableRequested
+    }
 
     func observePacketGuard(_ state: Enforcement) {
         monitoringPacketGuard = true

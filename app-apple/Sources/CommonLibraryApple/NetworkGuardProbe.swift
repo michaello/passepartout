@@ -5,15 +5,17 @@ import Foundation
 
 // The system extension is a separate executable. Keep this selector identical on both sides.
 @objc(PSPNetworkGuardLiveness)
-private protocol GuardLiveness {
-    @objc(verifyGeneration:reply:)
-    func verifyGeneration(_ generation: String, reply: @escaping (Bool) -> Void)
+protocol GuardLiveness {
+    @objc(verifyGeneration:requireTunnel:reply:)
+    func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void)
+    @objc(bindTunnel:index:reply:)
+    func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void)
 }
 
 public enum NetworkGuardProbe {
     /// Verify the running provider's loaded policy, independently of the saved NE preferences.
     @MainActor
-    public static func verify(group: String, identifier: String, nonce: String) async -> Bool {
+    public static func verify(group: String, identifier: String, nonce: String, requireTunnel: Bool) async -> Bool {
         guard !Task.isCancelled, !nonce.isEmpty,
               let app = Bundle.main.bundleIdentifier,
               identifier == app + ".NetworkGuard",
@@ -27,10 +29,15 @@ public enum NetworkGuardProbe {
         connection.setCodeSigningRequirement(
             "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
         )
+        return await verify(connection: connection, nonce: nonce, requireTunnel: requireTunnel)
+    }
+
+    @MainActor
+    static func verify(connection: NSXPCConnection, nonce: String, requireTunnel: Bool) async -> Bool {
         connection.remoteObjectInterface = NSXPCInterface(with: GuardLiveness.self)
         let (results, result) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        connection.interruptionHandler = { result.finish() }
-        connection.invalidationHandler = { result.finish() }
+        connection.interruptionHandler = { @Sendable in result.finish() }
+        connection.invalidationHandler = { @Sendable in result.finish() }
         connection.resume()
         let timeout = Task {
             try? await Task.sleep(for: .seconds(2))
@@ -41,13 +48,15 @@ public enum NetworkGuardProbe {
             connection.invalidate()
             result.finish()
         }
-        guard let provider = connection.remoteObjectProxyWithErrorHandler({ _ in
+        // NSXPC's forwarding proxy is not a Swift protocol existential.
+        // Dispatch the Objective-C selector without a dynamic protocol cast.
+        let provider = connection.remoteObjectProxyWithErrorHandler({ @Sendable _ in
             result.finish()
-        }) as? GuardLiveness else { return false }
-        provider.verifyGeneration(nonce) { verified in
+        }) as AnyObject
+        provider.verifyGeneration?(nonce, requireTunnel: requireTunnel, reply: { @Sendable verified in
             result.yield(verified)
             result.finish()
-        }
+        })
         for await verified in results {
             return verified && !Task.isCancelled
         }

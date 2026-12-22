@@ -31,6 +31,13 @@ public struct AppMenu: View {
         if let notice = MenuProtectionNotice(tunnel.networkProtection) {
             Label(notice.title, systemImage: notice.symbol)
             Text(notice.detail)
+            if notice == .unavailable, let coordinator = tunnel.networkProtection,
+               coordinator.monitoringPacketGuard {
+                Button("Enable NetworkGuard") {
+                    coordinator.requestPacketGuardActivation()
+                }
+                .disabled(coordinator.enforcement == .installing)
+            }
             Divider()
         }
         versionItem

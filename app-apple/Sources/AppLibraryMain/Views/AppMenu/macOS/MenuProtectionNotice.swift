@@ -20,7 +20,6 @@ enum MenuProtectionNotice: Equatable {
         case .networkBlocked:
             self = coordinator.enforcement == .lockdown ? .lockdown : .blocked
         case .protectionUnavailable:
-            guard coordinator.enforcement != .installing else { return nil }
             self = .unavailable
         case .vpnConnected, .unprotected:
             return nil
@@ -47,12 +46,36 @@ enum MenuProtectionNotice: Equatable {
     }
 }
 
+/// A retry can briefly interrupt verification during the same outage.
+/// Keep the warning in the menu and only rearm the bubble after recovery.
+@MainActor
+struct MenuProtectionBannerState {
+    enum Change: Equatable {
+        case show(MenuProtectionNotice)
+        case dismiss
+        case unchanged
+    }
+
+    private var current: MenuProtectionNotice?
+    private var announcedBlock = false
+
+    mutating func update(_ coordinator: NetworkProtectionCoordinator) -> Change {
+        if coordinator.status == .vpnConnected { announcedBlock = false }
+        let notice = MenuProtectionNotice(coordinator)
+        guard notice != current else { return .unchanged }
+        current = notice
+        guard let notice, notice != .unavailable, !announcedBlock else { return .dismiss }
+        announcedBlock = true
+        return .show(notice)
+    }
+}
+
 /// Observe independently of the menu content, which only exists while the menu is open.
 @MainActor
 public final class MenuProtectionBanner {
     public static let shared = MenuProtectionBanner()
 
-    private var current: MenuProtectionNotice?
+    private var state = MenuProtectionBannerState()
     private var panel: NSPanel?
     private var dismissal: Task<Void, Never>?
 
@@ -60,19 +83,18 @@ public final class MenuProtectionBanner {
 
     public func observe(_ coordinator: NetworkProtectionCoordinator?) {
         guard let coordinator else { return }
-        let notice = withObservationTracking {
-            MenuProtectionNotice(coordinator)
+        let change = withObservationTracking {
+            state.update(coordinator)
         } onChange: { [weak self, weak coordinator] in
             Task { @MainActor in
                 self?.observe(coordinator)
             }
         }
-        guard notice != current else { return }
-        current = notice
+        guard change != .unchanged else { return }
         dismissal?.cancel()
         panel?.orderOut(nil)
         panel = nil
-        guard let notice, let screen = NSScreen.main else { return }
+        guard case .show(let notice) = change, let screen = NSScreen.main else { return }
 
         let content = NSHostingView(rootView: ProtectionBubble(notice: notice))
         let frame = screen.visibleFrame

@@ -234,3 +234,40 @@ if #available(macOS 27.0, *) {
     } catch { checks += 1 }
     print("NetworkGuard configuration builder: checks passed; total \(checks)")
 }
+
+// Reproduce a VPN carrying packets over Wi-Fi alongside another virtual tunnel.
+let binding = TunnelBinding()
+let firstOwner = UUID()
+let secondOwner = UUID()
+@MainActor
+func checkInterface(_ name: String, _ index: UInt32, _ outbound: Bool, _ expected: Bool,
+                    _ testPolicy: NetworkGuardPolicy = policy) {
+    let inner = Array(ipv4(destination: "192.0.2.44", destinationPort: 443).dropFirst(14))
+    let allowed = inner.withUnsafeBytes {
+        testPolicy.allows($0, outbound: outbound, name: name, index: index, binding: binding)
+    }
+    check(allowed == expected, "Unexpected interface decision for \(name)")
+}
+check(!binding.bind(owner: firstOwner, name: "en0", index: 14), "Never register physical interfaces")
+check(!binding.bind(owner: firstOwner, name: "utun11", index: 0), "Never register missing interfaces")
+checkInterface("utun11", 30, true, false)
+check(binding.bind(owner: firstOwner, name: "utun11", index: 30), "Bind owned interface")
+for outbound in [true, false] {
+    checkInterface("utun11", 30, outbound, true)
+    checkInterface("utun10", 29, outbound, false)
+    checkInterface("utun11", 31, outbound, false)
+    checkInterface("utun11", 30, outbound, false, .blockAll)
+    checkInterface("en0", 14, outbound, false)
+}
+check(packet.withUnsafeBytes { policy.allows($0, outbound: true, name: "en0", index: 14, binding: binding) },
+      "VPN transport must pass the physical interface")
+let direct = ipv4(destination: "8.8.8.8", destinationPort: 53)
+check(!direct.withUnsafeBytes { policy.allows($0, outbound: true, name: "en0", index: 14, binding: binding) },
+      "Binding must not open direct DNS")
+check(binding.bind(owner: secondOwner, name: "utun12", index: 32), "Reconnect")
+binding.revoke(owner: firstOwner)
+checkInterface("utun11", 30, true, false)
+checkInterface("utun12", 32, true, true)
+binding.revoke(owner: secondOwner)
+checkInterface("utun12", 32, true, false)
+print("Including tunnel binding checks: \(checks)")

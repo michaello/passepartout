@@ -15,7 +15,7 @@ struct MenuProtectionNoticeTests {
         let coordinator = NetworkProtectionCoordinator(store: LocalNetworkProtectionPolicyStore(url: url))
         #expect(MenuProtectionNotice(coordinator) == nil)
         coordinator.observePacketGuard(.installing)
-        #expect(MenuProtectionNotice(coordinator) == nil)
+        #expect(MenuProtectionNotice(coordinator) == .unavailable)
         coordinator.observePacketGuard(.unavailable)
         #expect(MenuProtectionNotice(coordinator) == .unavailable)
         coordinator.observePacketGuard(.armed)
@@ -28,6 +28,37 @@ struct MenuProtectionNoticeTests {
         #expect(MenuProtectionNotice(coordinator) == .lockdown)
         coordinator.observePacketGuard(.failed)
         #expect(MenuProtectionNotice(coordinator) == .unavailable)
+    }
+
+    @Test
+    func retriesStayInMenuAndOnlyRecoveryRearmsTheBubble() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let coordinator = NetworkProtectionCoordinator(store: LocalNetworkProtectionPolicyStore(url: url))
+        var banner = MenuProtectionBannerState()
+        func update() -> MenuProtectionBannerState.Change {
+            banner.update(coordinator)
+        }
+        for _ in 0..<5 {
+            for state in [NetworkProtectionCoordinator.Enforcement.installing, .unavailable, .failed] {
+                coordinator.observePacketGuard(state)
+                #expect(MenuProtectionNotice(coordinator) == .unavailable)
+                let change = update()
+                #expect(change == .dismiss || change == .unchanged)
+            }
+        }
+        coordinator.observePacketGuard(.armed)
+        #expect(update() == .show(.blocked))
+        #expect(update() == .unchanged)
+        coordinator.observePacketGuard(.installing)
+        #expect(update() == .dismiss)
+        coordinator.observePacketGuard(.lockdown)
+        #expect(update() == .dismiss)
+        coordinator.observePacketGuard(.armed)
+        #expect(update() == .dismiss)
+        coordinator.updateTunnel(.connected)
+        #expect(update() == .dismiss)
+        coordinator.updateTunnel(.reconnecting)
+        #expect(update() == .show(.blocked))
     }
 }
 #endif

@@ -3,9 +3,35 @@
 import Foundation
 import Network
 
-/// Stage-one packet-filter prototype. There is deliberately no trusted utun or
-/// connected-VPN bypass. Authorizing inner traffic requires measured visibility
-/// and an authenticated tunnel binding before this can be a usable product.
+/// An interface number can be reused. Scope the binding to the authenticated
+/// XPC connection and revoke it as soon as that connection goes away.
+final class TunnelBinding: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: (owner: UUID, name: String, index: UInt32)?
+
+    func bind(owner: UUID, name: String, index: UInt32) -> Bool {
+        guard index != 0, let number = UInt32(name.dropFirst(4)),
+              name == "utun\(number)" else { return false }
+        lock.withLock { current = (owner, name, index) }
+        return true
+    }
+
+    func revoke(owner: UUID) {
+        lock.withLock { if current?.owner == owner { current = nil } }
+    }
+
+    var hasLiveInterface: Bool {
+        lock.withLock {
+            guard let current else { return false }
+            return if_nametoindex(current.name) == current.index
+        }
+    }
+
+    func matches(name: String, index: UInt32) -> Bool {
+        lock.withLock { current?.name == name && current?.index == index }
+    }
+}
+
 struct NetworkGuardPolicy {
     struct Endpoint {
         let address: Data
@@ -65,8 +91,15 @@ struct NetworkGuardPolicy {
         expiresAt = .distantFuture
     }
 
-    /// NEFilterPacketProvider supplies layer-two frames. Unknown encapsulations,
-    /// IP fragments and IPv6 extension headers fail closed in this prototype.
+    func allows(_ frame: UnsafeRawBufferPointer, outbound: Bool, name: String,
+                index: UInt32, binding: TunnelBinding) -> Bool {
+        if name.hasPrefix("utun") {
+            return !endpoints.isEmpty && Date() < expiresAt && binding.matches(name: name, index: index)
+        }
+        return allows(frame, outbound: outbound)
+    }
+
+    /// Physical interfaces only permit link maintenance and the configured VPN transports.
     func allows(_ frame: UnsafeRawBufferPointer, outbound: Bool) -> Bool {
         guard frame.count >= 14 else { return false }
         var type = word(frame, 12)

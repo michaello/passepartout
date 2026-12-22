@@ -13,6 +13,9 @@ extension NSObject: @retroactive @unchecked Sendable {}
 
 final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var context: TunnelContextProtocol?
+#if os(macOS)
+    private let guardTunnel = NetworkGuardTunnel()
+#endif
 
     override func startTunnel(options: [String: NSObject]? = nil) async throws {
         let distributionTarget: ABI.DistributionTarget
@@ -76,9 +79,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         self.context = context
         context.log(.app, .notice, "Start PTP")
         try await context.start(isInteractive: isInteractive)
+#if os(macOS)
+        if #available(macOS 27, *), let interface = virtualInterface,
+           let index = UInt32(exactly: interface.index) {
+            guardTunnel.start(name: interface.name, index: index)
+        }
+#endif
     }
 
     override func stopTunnel(with reason: NEProviderStopReason) async {
+#if os(macOS)
+        guardTunnel.stop()
+#endif
         guard let context else { return }
         pspLog(.app, .notice, "Stop PTP, reason: \(String(describing: reason))")
         await context.stop()
@@ -86,6 +98,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
     override func cancelTunnelWithError(_ error: Error?) {
         pspLog(.app, .info, "Cancel PTP, error: \(String(describing: error))")
+#if os(macOS)
+        guardTunnel.stop()
+#endif
         context?.cancel(error)
         super.cancelTunnelWithError(error)
     }

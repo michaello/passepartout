@@ -17,8 +17,9 @@ public final class MacNetworkGuard {
     private let version: String
     private let build: Int
     private let manager = NEFilterManager.shared()
-    private var requested = false
-    private var attempted: String?
+    private var awaitingApprovalUntil: ContinuousClock.Instant?
+    private var extensionReady = false
+    private var failedSave: String?
 
     public init?(bundle: Bundle = .main) {
         guard let app = bundle.bundleIdentifier,
@@ -58,27 +59,56 @@ public final class MacNetworkGuard {
     }
 
     private func reconcile(_ selectedProfile: () -> Profile?, coordinator: NetworkProtectionCoordinator) async throws -> Bool {
-        if !requested {
-            requested = true
+        // An OS-disabled filter stays disabled until an explicit menu action.
+        let requested = coordinator.takeActivationRequest()
+        if requested {
+            coordinator.observePacketGuard(.installing)
+            extensionReady = false
+            awaitingApprovalUntil = nil
+        }
+        if !extensionReady {
             let installer = SystemExtensionManager(identifier: identifier, version: version, build: build)
             if try await installer.load() != .success {
+                guard requested else { return false }
                 let activation = SystemExtensionManager(identifier: identifier, version: version, build: build)
-                guard try await activation.install() == .success else { return false }
+                switch try await activation.install() {
+                case .success: break
+                case .needsApproval:
+                    awaitingApprovalUntil = .now.advanced(by: .seconds(120))
+                    return false
+                default: return false
+                }
             }
+            extensionReady = true
         }
+        let authorized = requested || (awaitingApprovalUntil.map { $0 > .now } ?? false)
+        awaitingApprovalUntil = nil
         try await manager.loadFromPreferences()
         if let saved = manager.providerConfiguration,
            saved.filterPacketProviderBundleIdentifier != identifier { return false }
+        guard manager.isEnabled || authorized else { return false }
+        // During startup verify the existing policy without clearing its endpoints.
+        // A new installation without a profile starts in lockdown.
         let profile = selectedProfile()
+        if profile == nil, manager.isEnabled, manager.providerConfiguration != nil {
+            return await verifySavedPolicy(coordinator)
+        }
         let desired = try Self.desiredConfiguration(app: app, profile: profile)
         if !matches(desired) {
-            coordinator.observePacketGuard(.installing)
-            let installer = SystemExtensionManager(identifier: identifier, version: version, build: build)
-            guard try await installer.load() == .success else { return false }
-            // Avoid repeatedly prompting after a declined approval.
+            if !authorized {
+                // A user may have disabled the system extension while the
+                // saved filter preference still says enabled.
+                let installer = SystemExtensionManager(identifier: identifier, version: version, build: build)
+                guard try await installer.load() == .success else {
+                    extensionReady = false
+                    return false
+                }
+            }
+            // Do not repeat a declined system prompt on every monitor tick.
             let key = profile?.id.uuidString ?? "lockdown"
-            guard attempted != key else { return false }
-            attempted = key
+            guard authorized || failedSave != key else { return false }
+            failedSave = key
+            coordinator.observePacketGuard(.installing)
             manager.providerConfiguration = desired
             manager.localizedDescription = "Passepartout Network Guard"
             manager.grade = .firewall
@@ -86,13 +116,21 @@ public final class MacNetworkGuard {
             try await manager.saveToPreferences()
             try await manager.loadFromPreferences()
             guard matches(desired) else { return false }
-            attempted = nil
         }
+        failedSave = nil
+        return await verifySavedPolicy(coordinator)
+    }
+
+    private func verifySavedPolicy(_ coordinator: NetworkProtectionCoordinator) async -> Bool {
         guard manager.isEnabled, let saved = manager.providerConfiguration,
               saved.filterPackets, !saved.filterSockets,
               saved.filterPacketProviderBundleIdentifier == identifier,
               let nonce = saved.vendorConfiguration?["generation"] as? String else { return false }
-        return await NetworkGuardProbe.verify(group: group, identifier: identifier, nonce: nonce)
+        let needsBinding = coordinator.tunnel == .connected && saved.vendorConfiguration?["lockdown"] as? Bool != true
+        let verified = await NetworkGuardProbe.verify(group: group, identifier: identifier, nonce: nonce, requireTunnel: needsBinding)
+        // A connection completed while the probe was in flight. Wait for a
+        // fresh probe with a live tunnel binding before reporting recovery.
+        return verified && (needsBinding || coordinator.tunnel != .connected || saved.vendorConfiguration?["lockdown"] as? Bool == true)
     }
 
     private func matches(_ desired: NEFilterProviderConfiguration) -> Bool {

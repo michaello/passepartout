@@ -19,11 +19,13 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
         let policy = NetworkGuardPolicy(configuration: configuration)
         let observations = observations
         let logger = logger
+        let binding = TunnelBinding()
         packetHandler = { _, interface, direction, bytes, length in
             guard direction == .outbound || direction == .inbound else { return .drop }
             let frame = UnsafeRawBufferPointer(start: bytes, count: length)
-            let allowed = policy.allows(frame, outbound: direction == .outbound)
             let name = String(cString: nw_interface_get_name(interface))
+            let allowed = policy.allows(frame, outbound: direction == .outbound, name: name,
+                                        index: nw_interface_get_index(interface), binding: binding)
             if observations.record(interface: name, outbound: direction == .outbound, allowed: allowed) {
                 // Metadata only; never log packet content, addresses, or credentials.
                 logger.notice("First packet: interface=\(name, privacy: .public) outbound=\(direction == .outbound) allowed=\(allowed) length=\(length)")
@@ -33,7 +35,7 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
         if !policy.endpoints.isEmpty || configuration?["lockdown"] as? Bool == true,
            let generation = configuration?["generation"] as? String,
            let expiry = configuration?["expiresAt"] as? Double {
-            liveness = GuardLivenessService(provider: self, generation: generation, expiry: expiry)
+            liveness = GuardLivenessService(provider: self, generation: generation, expiry: expiry, binding: binding)
         }
         logger.notice("Packet handler installed with \(policy.endpoints.count) endpoint exceptions.")
         completionHandler(nil)
@@ -77,19 +79,24 @@ private final class PacketObservations {
 // The containing app uses the same Objective-C selector in NetworkGuardProbe.
 @objc(PSPNetworkGuardLiveness)
 private protocol GuardLiveness {
-    @objc(verifyGeneration:reply:)
-    func verifyGeneration(_ generation: String, reply: @escaping (Bool) -> Void)
+    @objc(verifyGeneration:requireTunnel:reply:)
+    func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void)
+    @objc(bindTunnel:index:reply:)
+    func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void)
 }
 
-private final class GuardLivenessService: NSObject, NSXPCListenerDelegate, GuardLiveness {
+private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
     private weak var provider: NetworkGuardProvider?
     private let listener: NSXPCListener
+    private let binding: TunnelBinding
     private let generation: String
     private let expiry: Double
     private let lock = NSLock()
     private var active = true
+    private let connections = NSHashTable<NSXPCConnection>.weakObjects()
 
-    init?(provider: NetworkGuardProvider, generation: String, expiry: Double) {
+    init?(provider: NetworkGuardProvider, generation: String, expiry: Double, binding: TunnelBinding) {
+        self.binding = binding
         let suffix = ".NetworkGuard"
         guard !generation.isEmpty, expiry > Date().timeIntervalSince1970,
               let identifier = Bundle.main.bundleIdentifier, identifier.hasSuffix(suffix),
@@ -105,23 +112,30 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate, Guard
         super.init()
         let client = identifier.dropLast(suffix.count)
         listener.setConnectionCodeSigningRequirement(
-            "anchor apple generic and identifier \"\(client)\" and certificate leaf[subject.OU] = \"\(team)\""
+            "anchor apple generic and (identifier \"\(client)\" or identifier \"\(client).Tunnel\") and certificate leaf[subject.OU] = \"\(team)\""
         )
         listener.delegate = self
         listener.resume()
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        guard lock.withLock({ active }) else { return false }
         connection.exportedInterface = NSXPCInterface(with: GuardLiveness.self)
-        connection.exportedObject = self
-        connection.resume()
-        return true
+        let peer = GuardPeer(service: self, binding: binding)
+        connection.exportedObject = peer
+        connection.invalidationHandler = { peer.invalidate() }
+        connection.interruptionHandler = { peer.invalidate() }
+        return lock.withLock {
+            guard active else { return false }
+            connections.add(connection)
+            connection.resume()
+            return true
+        }
     }
 
-    func verifyGeneration(_ generation: String, reply: @escaping (Bool) -> Void) {
+    func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void) {
         guard let provider, provider.packetHandler != nil,
               generation == self.generation,
+              !requireTunnel || binding.hasLiveInterface,
               expiry > Date().timeIntervalSince1970,
               let config = provider.filterConfiguration.vendorConfiguration,
               config["generation"] as? String == generation,
@@ -133,7 +147,41 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate, Guard
     }
 
     func stop() {
-        lock.withLock { active = false }
+        let pending = lock.withLock {
+            active = false
+            return connections.allObjects
+        }
         listener.invalidate()
+        for connection in pending { connection.invalidate() }
+    }
+}
+
+private final class GuardPeer: NSObject, GuardLiveness, @unchecked Sendable {
+    private let service: GuardLivenessService
+    private let binding: TunnelBinding
+    private let owner = UUID()
+    private let lock = NSLock()
+    private var valid = true
+
+    init(service: GuardLivenessService, binding: TunnelBinding) {
+        self.service = service
+        self.binding = binding
+    }
+
+    func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void) {
+        service.verifyGeneration(generation, requireTunnel: requireTunnel, reply: reply)
+    }
+
+    func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void) {
+        reply(lock.withLock {
+            valid && if_nametoindex(name) == index && binding.bind(owner: owner, name: name, index: index)
+        })
+    }
+
+    func invalidate() {
+        lock.withLock {
+            valid = false
+            binding.revoke(owner: owner)
+        }
     }
 }
