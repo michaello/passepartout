@@ -15,7 +15,7 @@ enum MenuProtectionNotice: Equatable {
 
     @MainActor
     init?(_ coordinator: NetworkProtectionCoordinator?) {
-        guard let coordinator else { return nil }
+        guard let coordinator, !coordinator.isDisablingPacketGuard else { return nil }
         switch coordinator.status {
         case .networkBlocked:
             self = coordinator.enforcement == .lockdown ? .lockdown : .blocked
@@ -60,7 +60,7 @@ struct MenuProtectionBannerState {
     private var announcedBlock = false
 
     mutating func update(_ coordinator: NetworkProtectionCoordinator) -> Change {
-        if coordinator.status == .vpnConnected { announcedBlock = false }
+        if coordinator.status == .vpnConnected || coordinator.enforcement == .off { announcedBlock = false }
         let notice = MenuProtectionNotice(coordinator)
         guard notice != current else { return .unchanged }
         current = notice

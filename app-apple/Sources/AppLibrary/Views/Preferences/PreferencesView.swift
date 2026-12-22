@@ -20,6 +20,9 @@ public struct PreferencesView: View {
 #if os(macOS)
     @Environment(MacSettings.self)
     private var settings
+
+    @Environment(TunnelObservable.self)
+    private var tunnel
 #endif
 
     @Environment(\.appConfiguration)
@@ -45,6 +48,13 @@ public struct PreferencesView: View {
 #elseif os(macOS)
             launchesOnLoginSection
             keepsInMenuSection
+            if let coordinator = tunnel.networkProtection, coordinator.monitoringPacketGuard {
+                Section {
+                    KillSwitchControl(coordinator)
+                } footer: {
+                    Text("Block internet traffic when the VPN disconnects. Turning this off leaves the VPN and On Demand settings unchanged.")
+                }
+            }
 #endif
             pinActiveProfileSection
             dnsFallsBackSection

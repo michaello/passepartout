@@ -31,6 +31,22 @@ struct MenuProtectionNoticeTests {
     }
 
     @Test
+    func intentionalOffDismissesAndRearmsTheBubble() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let coordinator = NetworkProtectionCoordinator(store: LocalNetworkProtectionPolicyStore(url: url))
+        var banner = MenuProtectionBannerState()
+        coordinator.observePacketGuard(.armed)
+        #expect(banner.update(coordinator) == .show(.blocked))
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        #expect(banner.update(coordinator) == .dismiss)
+        coordinator.finishPacketGuardDeactivation(succeeded: true)
+        #expect(MenuProtectionNotice(coordinator) == nil)
+        #expect(banner.update(coordinator) == .unchanged)
+        coordinator.observePacketGuard(.armed)
+        #expect(banner.update(coordinator) == .show(.blocked))
+    }
+
+    @Test
     func retriesStayInMenuAndOnlyRecoveryRearmsTheBubble() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let coordinator = NetworkProtectionCoordinator(store: LocalNetworkProtectionPolicyStore(url: url))

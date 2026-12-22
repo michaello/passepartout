@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0
+
+#if os(macOS)
+@testable import CommonLibraryApple
+import NetworkExtension
+import Partout
+import Testing
+
+private struct ReadOnlyTunnelPolicy: NetworkProtectionPolicyStoring {
+    func load() throws -> NETunnelProtection { .requireVPN }
+    func save(_ policy: NETunnelProtection) throws {
+        Issue.record("The kill switch must never rewrite the VPN policy")
+    }
+}
+
+@MainActor
+private final class FilterPreferences: PacketGuardPreferences {
+    enum Failure: Error, CaseIterable { case load, save, reload, ignoredSave }
+
+    var providerConfiguration: NEFilterProviderConfiguration?
+    var grade = NEFilterManager.Grade.firewall
+    var localizedDescription: String? = "Test filter"
+    var isEnabled = true
+    var persisted = true
+    var failure: Failure?
+    var loads = 0
+    var writes: [Bool] = []
+    var duringLoad: (() -> Void)?
+
+    func loadFromPreferences() async throws {
+        loads += 1
+        if failure == .load || (loads == 2 && failure == .reload) { throw Failure.load }
+        isEnabled = persisted
+        duringLoad?()
+    }
+
+    func saveToPreferences() async throws {
+        writes.append(isEnabled)
+        if failure == .save { throw Failure.save }
+        if failure != .ignoredSave { persisted = isEnabled }
+    }
+}
+
+@MainActor
+struct KillSwitchTests {
+    private let filter = FilterPreferences()
+    private let coordinator = NetworkProtectionCoordinator(store: ReadOnlyTunnelPolicy())
+    private let app = "com.example.Offline"
+
+    init() throws {
+        if #available(macOS 27, *) {
+            filter.providerConfiguration = try NetworkGuardPrototypeConfiguration.lockdown(app: app)
+        }
+        coordinator.updateTunnel(.connected)
+        coordinator.observePacketGuard(.armed)
+    }
+
+    @available(macOS 27, *)
+    private func refresh() async {
+        let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
+                                     version: "1", build: 1, manager: filter)
+        await driver.refresh(coordinator: coordinator) {
+            Issue.record("Disabling must not select or install a VPN profile")
+            return nil
+        }
+        #expect(coordinator.policy == .requireVPN)
+        #expect(coordinator.tunnel == .connected)
+    }
+
+    @available(macOS 27, *)
+    @Test
+    func disablingRetainsVPNAndStaysOff() async {
+        let configuration = filter.providerConfiguration
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        await refresh()
+        #expect(filter.loads == 2)
+        #expect(filter.writes == [false])
+        #expect(filter.providerConfiguration === configuration)
+        #expect(!filter.persisted)
+        #expect(coordinator.enforcement == .off)
+        #expect(coordinator.status == .vpnConnected)
+        await refresh()
+        #expect(filter.writes == [false])
+        coordinator.updateTunnel(.disconnected)
+        #expect(coordinator.status == .unprotected)
+        coordinator.requestPacketGuardActivation()
+        #expect(coordinator.takeActivationRequest())
+    }
+
+    @available(macOS 27, *)
+    @Test
+    func cancelPreservesGuardAndDisableOverridesPendingEnable() async {
+        coordinator.requestPacketGuardDeactivation(confirmed: false)
+        #expect(!coordinator.isDisablingPacketGuard)
+        #expect(coordinator.enforcement == .armed)
+        coordinator.observePacketGuard(.unavailable)
+        coordinator.requestPacketGuardActivation()
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        coordinator.requestPacketGuardActivation()
+        #expect(!coordinator.takeActivationRequest())
+        await refresh()
+        #expect(coordinator.enforcement == .off)
+        #expect(filter.writes == [false])
+    }
+
+    @available(macOS 27, *)
+    @Test
+    func disableDuringLoadWinsBeforeActivation() async {
+        coordinator.observePacketGuard(.off)
+        coordinator.requestPacketGuardActivation()
+        filter.persisted = false
+        filter.duringLoad = { [coordinator] in
+            coordinator.requestPacketGuardDeactivation(confirmed: true)
+        }
+        await refresh()
+        #expect(coordinator.isDisablingPacketGuard)
+        filter.duringLoad = nil
+        await refresh()
+        #expect(coordinator.enforcement == .off)
+        #expect(filter.writes.isEmpty)
+    }
+
+    @available(macOS 27, *)
+    @Test
+    func foreignFilterIsNeverDisabled() async {
+        filter.providerConfiguration?.filterPacketProviderBundleIdentifier = "com.example.Other"
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        await refresh()
+        #expect(filter.writes.isEmpty)
+        #expect(coordinator.packetGuardDisableFailed)
+        #expect(coordinator.enforcement == .failed)
+    }
+
+    @available(macOS 27, *)
+    @Test(arguments: FilterPreferences.Failure.allCases)
+    private func failureNeverClaimsOff(_ failure: FilterPreferences.Failure) async {
+        filter.failure = failure
+        coordinator.observePacketGuard(.lockdown)
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        await refresh()
+        #expect(coordinator.packetGuardDisableFailed)
+        #expect(!coordinator.isDisablingPacketGuard)
+        #expect(coordinator.enforcement == .failed)
+        filter.failure = nil
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        await refresh()
+        #expect(!coordinator.packetGuardDisableFailed)
+        #expect(coordinator.enforcement == .off)
+        #expect(!filter.writes.contains(true))
+    }
+}
+#endif

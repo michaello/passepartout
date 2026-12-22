@@ -9,6 +9,7 @@ import Partout
 @MainActor @Observable
 public final class NetworkProtectionCoordinator {
     public enum Enforcement: Sendable {
+        case off
         case unavailable
         case installing
         case armed
@@ -61,10 +62,44 @@ public final class NetworkProtectionCoordinator {
     // their saved packet tunnel settings or changing the user's selected server.
     public private(set) var monitoringPacketGuard = false
     private var enableRequested = false
+    public private(set) var isDisablingPacketGuard = false
+    public private(set) var packetGuardDisableFailed = false
+    @ObservationIgnored private var pollDelay: Task<Void, Never>?
 
     public func requestPacketGuardActivation() {
-        guard monitoringPacketGuard, status == .protectionUnavailable else { return }
+        guard monitoringPacketGuard, !isDisablingPacketGuard,
+              enforcement == .off || enforcement == .unavailable || enforcement == .failed else { return }
         enableRequested = true
+        packetGuardDisableFailed = false
+        pollDelay?.cancel()
+    }
+
+    // Only the filter monitor writes NEFilterManager. Do not use the separate
+    // allowUnprotectedInternet operation, which can stop the packet tunnel.
+    public func requestPacketGuardDeactivation(confirmed: Bool) {
+        guard confirmed, monitoringPacketGuard, !isDisablingPacketGuard else { return }
+        enableRequested = false
+        packetGuardDisableFailed = false
+        isDisablingPacketGuard = true
+        pollDelay?.cancel()
+    }
+
+    func finishPacketGuardDeactivation(succeeded: Bool) {
+        isDisablingPacketGuard = false
+        packetGuardDisableFailed = !succeeded
+        observePacketGuard(succeeded ? .off : .failed)
+    }
+
+    func waitForPacketGuardPoll() async {
+        guard !enableRequested, !isDisablingPacketGuard else { return }
+        let delay = Task<Void, Never> { try? await Task.sleep(for: .seconds(3)) }
+        pollDelay = delay
+        await withTaskCancellationHandler {
+            await delay.value
+        } onCancel: {
+            delay.cancel()
+        }
+        pollDelay = nil
     }
 
     func takeActivationRequest() -> Bool {
@@ -74,11 +109,13 @@ public final class NetworkProtectionCoordinator {
 
     func observePacketGuard(_ state: Enforcement) {
         monitoringPacketGuard = true
+        guard !isDisablingPacketGuard else { return }
+        if state == .off { packetGuardDisableFailed = false }
         enforcement = state
     }
 
     public var status: Status {
-        guard monitoringPacketGuard || policy == .requireVPN else {
+        guard enforcement != .off, monitoringPacketGuard || policy == .requireVPN else {
             return tunnel == .connected ? .vpnConnected : .unprotected
         }
         if enforcement == .lockdown { return .networkBlocked }
