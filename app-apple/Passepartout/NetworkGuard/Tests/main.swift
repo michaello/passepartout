@@ -331,6 +331,19 @@ check(innerTailnet(ipv6(destination: "fd7a:115c:a1e0::2", source: "fd7a:115c:a1e
 check(!innerTailnet(ipv6(destination: "2001:db8::2", source: "fd7a:115c:a1e0::1")), "No IPv6 exit bypass")
 print("Including Tailscale isolation: \(checks)")
 
+for host in ["0.0.0.0", "169.254.1.1", "::", "fe80::1", "febf::42"] {
+    let address = IPv4Address(host)?.rawValue ?? IPv6Address(host)!.rawValue
+    check(!TailscaleSocketSnapshot.isUplinkAddress(address), "Offline link: \(host)")
+}
+for host in ["192.168.0.3", "10.1.2.3", "2001:db8::1", "fd12::1"] {
+    let address = IPv4Address(host)?.rawValue ?? IPv6Address(host)!.rawValue
+    check(TailscaleSocketSnapshot.isUplinkAddress(address), "Require ownership on \(host)")
+}
+flowStore.start(owner: flowOwner, generation: generation)
+check(!allows(attributed, tlsFrame), "Offline activation alone grants no TCP access")
+check(!allows(attributed, udpFrame), "Offline activation alone grants no UDP access")
+flowStore.stop(owner: flowOwner)
+
 // Reproduce 4226: the data provider is running, but it receives no usable
 // tuples. A pre-existing relay and the exclusive peer socket must still work.
 flowStore.start(owner: flowOwner, generation: generation)

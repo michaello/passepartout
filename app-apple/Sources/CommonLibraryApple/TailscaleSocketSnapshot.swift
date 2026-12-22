@@ -46,8 +46,17 @@ struct TailscaleSocketSnapshot: Sendable {
 
     static func preflight() -> Bool {
         guard let links = interfaces() else { return false }
-        if !links.tailnet { return true }
+        // An offline tailnet can retain its utun but have no connected relay.
+        // This only permits arming. Packet exceptions still require live ownership.
+        if !links.tailnet || !links.hasUplink { return true }
         return capture()?.ready == true
+    }
+
+    static func isUplinkAddress(_ address: Data) -> Bool {
+        guard address.contains(where: { $0 != 0 }) else { return false }
+        if address.count == 4 { return !address.starts(with: [169, 254]) }
+        // AWDL and other peer interfaces keep link-local IPv6 even with Wi-Fi off.
+        return address.count != 16 || address.first != 0xfe || address[address.startIndex + 1] & 0xc0 != 0x80
     }
 
     struct Socket: Sendable {
@@ -127,12 +136,13 @@ struct TailscaleSocketSnapshot: Sendable {
         return offset == end ? rows : nil
     }
 
-    private static func interfaces() -> (local: Set<Data>, tailnet: Bool)? {
+    private static func interfaces() -> (local: Set<Data>, tailnet: Bool, hasUplink: Bool)? {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let head else { return nil }
         defer { freeifaddrs(head) }
         var local = Set<Data>()
         var tailnet = false
+        var hasUplink = false
         for entry in sequence(first: head, next: { $0.pointee.ifa_next }) {
             let flags = Int32(bitPattern: entry.pointee.ifa_flags)
             guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let sa = entry.pointee.ifa_addr else { continue }
@@ -148,11 +158,12 @@ struct TailscaleSocketSnapshot: Sendable {
             }
             if String(cString: entry.pointee.ifa_name).hasPrefix("utun") {
                 if address.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) { tailnet = true }
-            } else if flags & IFF_POINTOPOINT == 0 {
-                local.insert(address)
+            } else {
+                if !hasUplink { hasUplink = isUplinkAddress(address) }
+                if flags & IFF_POINTOPOINT == 0 { local.insert(address) }
             }
         }
-        return (local, tailnet)
+        return (local, tailnet, hasUplink)
     }
 
     private static func verified(pid: Int32) -> Bool {

@@ -30,7 +30,14 @@ public final class MacNetworkGuard {
     private let build: Int
     private let manager: any PacketGuardPreferences
     private let checkTailscale: @Sendable () -> Bool
-    private var awaitingApprovalUntil: ContinuousClock.Instant?
+    private let loadExtension: @MainActor () async throws -> ExtensionInstallerResult
+    private let verifyFilter: @MainActor (String, String, String, Bool) async -> Bool
+    private let defaults: UserDefaults?
+    private static let intentKey = "macKillSwitchEnabled"
+    private var wantsProtection: Bool {
+        didSet { defaults?.set(wantsProtection, forKey: Self.intentKey) }
+    }
+    private var submittedActivation = false
     private var extensionReady = false
     private var pendingApproval: SystemExtensionManager?
     private var nextCheck = ContinuousClock.now
@@ -49,14 +56,24 @@ public final class MacNetworkGuard {
                 .appendingPathComponent("Contents/Library/SystemExtensions/\(identifier).systemextension").path)
         else { return nil }
         self.init(app: app, group: group, identifier: identifier, version: version, build: build,
-                  manager: NEFilterManager.shared())
+                  manager: NEFilterManager.shared(), defaults: .standard)
     }
 
     init(app: String, group: String, identifier: String, version: String, build: Int,
-         manager: any PacketGuardPreferences,
-         checkTailscale: @escaping @Sendable () -> Bool = { TailscaleSocketSnapshot.preflight() }) {
+         manager: any PacketGuardPreferences, defaults: UserDefaults? = nil,
+         checkTailscale: @escaping @Sendable () -> Bool = { TailscaleSocketSnapshot.preflight() },
+         loadExtension: (@MainActor () async throws -> ExtensionInstallerResult)? = nil,
+         verifyFilter: @escaping @MainActor (String, String, String, Bool) async -> Bool = NetworkGuardProbe.verify) {
         self.manager = manager
+        self.defaults = defaults
+        // In builds embedding NetworkGuard, only a confirmed in-app disable
+        // opts out. A missing OS preference is not evidence of user intent.
+        wantsProtection = defaults?.object(forKey: Self.intentKey) as? Bool ?? (defaults != nil)
         self.checkTailscale = checkTailscale
+        self.loadExtension = loadExtension ?? {
+            try await SystemExtensionManager(identifier: identifier, version: version, build: build).load()
+        }
+        self.verifyFilter = verifyFilter
         self.app = app
         self.group = group
         self.identifier = identifier
@@ -118,30 +135,35 @@ public final class MacNetworkGuard {
         let requested = coordinator.takeActivationRequest()
         if disabling || requested {
             extensionReady = false
-            awaitingApprovalUntil = nil
+            submittedActivation = false
             failedSave = nil
         }
-        if requested { coordinator.observePacketGuard(.installing) }
+        if requested {
+            wantsProtection = true
+            coordinator.observePacketGuard(.installing)
+        }
         do {
             try await manager.loadFromPreferences()
             if disabling {
                 try await disableLoadedFilter()
+                wantsProtection = false
                 coordinator.finishPacketGuardDeactivation(succeeded: true)
                 return
             }
             guard !coordinator.isDisablingPacketGuard else { return }
-            // Only before enabling a previously inactive filter. Never switch
-            // off an active rule if a socket or signature check later fails.
-            if requested, !manager.isEnabled, !checkTailscale() {
-                coordinator.rejectUnsafeActivation()
-                return
-            }
-            if !manager.isEnabled, !requested, awaitingApprovalUntil.map({ $0 > .now }) != true {
-                awaitingApprovalUntil = nil
+            if !manager.isEnabled, !wantsProtection {
                 coordinator.observePacketGuard(.off)
                 return
             }
-            let verified = try await reconcile(selectedProfile, coordinator: coordinator, requested: requested)
+            // Only before enabling a previously inactive filter. Never switch
+            // off an active rule if a socket or signature check later fails.
+            if !manager.isEnabled, !checkTailscale() {
+                coordinator.rejectUnsafeActivation()
+                return
+            }
+            if !manager.isEnabled { extensionReady = false }
+            coordinator.clearTailscaleFailure()
+            let verified = try await reconcile(selectedProfile, coordinator: coordinator)
             if coordinator.tailscaleCheckFailed, !manager.isEnabled { return }
             let lockdown = manager.providerConfiguration?.vendorConfiguration?["lockdown"] as? Bool == true
             coordinator.observePacketGuard(verified ? (lockdown ? .lockdown : .armed) : .unavailable)
@@ -170,19 +192,18 @@ public final class MacNetworkGuard {
         guard !manager.isEnabled else { throw FilterError.stillEnabled }
     }
 
-    private func reconcile(_ selectedProfile: () -> Profile?, coordinator: NetworkProtectionCoordinator,
-                           requested: Bool) async throws -> Bool {
+    private func reconcile(_ selectedProfile: () -> Profile?, coordinator: NetworkProtectionCoordinator) async throws -> Bool {
         if !extensionReady {
-            let installer = SystemExtensionManager(identifier: identifier, version: version, build: build)
-            if try await installer.load() != .success {
-                guard requested, !coordinator.isDisablingPacketGuard else { return false }
+            if try await loadExtension() != .success {
+                // Allow late approval without submitting another prompt on each poll.
+                guard wantsProtection, !submittedActivation, !coordinator.isDisablingPacketGuard else { return false }
+                submittedActivation = true
                 let activation = SystemExtensionManager(identifier: identifier, version: version, build: build)
                 switch try await activation.install() {
                 case .success: break
                 case .needsApproval:
                     pendingApproval = activation
                     coordinator.observeExtension(.needsApproval)
-                    awaitingApprovalUntil = .now.advanced(by: .seconds(120))
                     return false
                 case .requiresRestart:
                     pendingApproval = activation
@@ -193,15 +214,14 @@ public final class MacNetworkGuard {
             }
             coordinator.observeExtension(.success)
             pendingApproval = nil
+            submittedActivation = false
             extensionReady = true
             try await manager.loadFromPreferences()
         }
         guard !coordinator.isDisablingPacketGuard else { return false }
-        let authorized = requested || (awaitingApprovalUntil.map { $0 > .now } ?? false)
-        awaitingApprovalUntil = nil
         if let saved = manager.providerConfiguration,
            saved.filterPacketProviderBundleIdentifier != identifier { return false }
-        guard manager.isEnabled || authorized else { return false }
+        guard manager.isEnabled || wantsProtection else { return false }
         // During startup verify the existing policy without clearing its endpoints.
         // A new installation without a profile starts in lockdown.
         let profile = selectedProfile()
@@ -210,18 +230,18 @@ public final class MacNetworkGuard {
         }
         let desired = try Self.desiredConfiguration(app: app, profile: profile)
         if !matches(desired) {
-            if !authorized {
+            if manager.isEnabled {
                 // A user may have disabled the system extension while the
                 // saved filter preference still says enabled.
-                let installer = SystemExtensionManager(identifier: identifier, version: version, build: build)
-                guard try await installer.load() == .success else {
+                guard try await loadExtension() == .success else {
                     extensionReady = false
                     return false
                 }
             }
             // Do not repeat a declined system prompt on every monitor tick.
             let key = profile?.id.uuidString ?? "lockdown"
-            guard !coordinator.isDisablingPacketGuard, authorized || failedSave != key else { return false }
+            guard !coordinator.isDisablingPacketGuard, failedSave != key,
+                  manager.isEnabled || failedSave == nil else { return false }
             // Extension approval can take minutes. Verify again immediately
             // before the first save, since the underlying network can change.
             if !manager.isEnabled, !checkTailscale() {
@@ -249,7 +269,7 @@ public final class MacNetworkGuard {
               saved.filterPacketProviderBundleIdentifier == identifier,
               let nonce = saved.vendorConfiguration?["generation"] as? String else { return false }
         let needsBinding = coordinator.tunnel == .connected && saved.vendorConfiguration?["lockdown"] as? Bool != true
-        let verified = await NetworkGuardProbe.verify(group: group, identifier: identifier, nonce: nonce, requireTunnel: needsBinding)
+        let verified = await verifyFilter(group, identifier, nonce, needsBinding)
         if diagnostics { NSLog("GuardDiagnostics XPC verified=%d requireTunnel=%d", verified, needsBinding) }
         if !verified { nextCheck = .now }
         // A connection completed while the probe was in flight. Wait for a

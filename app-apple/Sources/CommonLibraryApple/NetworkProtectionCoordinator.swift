@@ -118,7 +118,11 @@ public final class NetworkProtectionCoordinator {
 
     func rejectUnsafeActivation() {
         tailscaleCheckFailed = true
-        observePacketGuard(.off)
+        observePacketGuard(.unavailable)
+    }
+
+    func clearTailscaleFailure() {
+        tailscaleCheckFailed = false
     }
 
     func waitForPacketGuardPoll() async {
