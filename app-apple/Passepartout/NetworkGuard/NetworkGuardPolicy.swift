@@ -3,6 +3,56 @@
 import Foundation
 import Network
 
+// Apple TN3158. CoreDevice uses a restricted USB network interface, separate
+// from iPhone tethering. Resolve the flag outside the packet callback.
+final class USBDeviceLinks: @unchecked Sendable {
+    static let shared = USBDeviceLinks()
+    private let lock = NSLock()
+    private var links: [String: UInt32] = [:]
+    private var expiry = ContinuousClock.now
+
+    static func isDirect(_ name: String) -> Bool {
+        guard name.utf8.count < IFNAMSIZ else { return false }
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var request = ifreq()
+        _ = withUnsafeMutableBytes(of: &request.ifr_name) {
+            strlcpy($0.baseAddress!.assumingMemoryBound(to: CChar.self), name, $0.count)
+        }
+        // Swift cannot import SIOCGIFDIRECTLINK = _IOWR('i', 222, struct ifreq).
+        let query = UInt(0xc00069de) | (UInt(MemoryLayout<ifreq>.size) << 16)
+        return ioctl(fd, query, &request) == 0 && request.ifr_ifru.ifru_is_directlink == 1
+    }
+
+    func refresh() {
+        let now = ContinuousClock.now
+        var found: [String: UInt32] = [:]
+        var first: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&first) == 0, let first {
+            defer { freeifaddrs(first) }
+            for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+                guard let addr = item.pointee.ifa_addr, Int32(addr.pointee.sa_family) == AF_LINK else { continue }
+                let name = String(cString: item.pointee.ifa_name)
+                guard name.hasPrefix("anri"), Self.isDirect(name) else { continue }
+                found[name] = if_nametoindex(name)
+            }
+        }
+        update(found, at: now)
+    }
+
+    func update(_ found: [String: UInt32], at now: ContinuousClock.Instant) {
+        lock.withLock {
+            links = found
+            expiry = now.advanced(by: .seconds(1))
+        }
+    }
+
+    func matches(_ name: String, _ index: UInt32) -> Bool {
+        index != 0 && lock.withLock { ContinuousClock.now < expiry && links[name] == index }
+    }
+}
+
 /// An interface number can be reused. Scope the binding to the authenticated
 /// XPC connection and revoke it as soon as that connection goes away.
 final class TunnelBinding: @unchecked Sendable {
@@ -99,6 +149,8 @@ struct NetworkGuardPolicy {
 
     func allows(_ frame: UnsafeRawBufferPointer, outbound: Bool, name: String,
                 index: UInt32, binding: TunnelBinding) -> Bool {
+        if name.hasPrefix("anri"), USBDeviceLinks.shared.matches(name, index),
+           allowsDeviceIPv6(frame) { return true }
         if name.hasPrefix("utun") {
             guard Date() < expiresAt else { return false }
             if !endpoints.isEmpty && binding.matches(name: name, index: index) { return true }
@@ -107,6 +159,18 @@ struct NetworkGuardPolicy {
                                                        index: index, generation: generation)
         }
         return allows(frame, outbound: outbound)
+    }
+
+    private func allowsDeviceIPv6(_ frame: UnsafeRawBufferPointer) -> Bool {
+        // The provider may present an Ethernet frame or the IPv6 packet itself.
+        let offset = frame.count >= 54 && word(frame, 12) == 0x86dd ? 14 : 0
+        guard frame.count >= offset + 40, frame[offset] >> 4 == 6,
+              frame.count >= offset + 40 + Int(word(frame, offset + 4)) else { return false }
+        let src = offset + 8, dst = offset + 24
+        func local(_ start: Int) -> Bool {
+            frame[start] == 0xfe && frame[start + 1] & 0xc0 == 0x80
+        }
+        return local(src) && (local(dst) || word(frame, dst) == 0xff02)
     }
 
     /// Only link maintenance, the configured VPN and attributed Tailscale flows may pass.

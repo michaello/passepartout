@@ -272,6 +272,40 @@ binding.revoke(owner: secondOwner)
 checkInterface("utun12", 32, true, false)
 print("Including tunnel binding checks: \(checks)")
 
+let usb = USBDeviceLinks.shared
+let deviceTCP = ipv6(proto: 6, destination: "fe80::2", source: "fe80::1",
+                     body: transport(proto: 6, destination: 58783))
+func deviceAllows(_ bytes: [UInt8], _ name: String, _ index: UInt32, outbound: Bool = true) -> Bool {
+    bytes.withUnsafeBytes {
+        NetworkGuardPolicy.blockAll.allows($0, outbound: outbound, name: name, index: index, binding: binding)
+    }
+}
+check(!deviceAllows(deviceTCP, "anri0", 43), "Name alone cannot grant access")
+usb.update(["anri0": 43, "en0": 14], at: .now)
+for outbound in [true, false] {
+    check(deviceAllows(deviceTCP, "anri0", 43, outbound: outbound), "USB link-local TCP")
+    check(deviceAllows(Array(deviceTCP.dropFirst(14)), "anri0", 43, outbound: outbound), "USB raw IPv6")
+    check(deviceAllows(ipv6(destination: "ff02::fb", source: "fe80::1"), "anri0", 43, outbound: outbound), "USB discovery")
+    check(!deviceAllows(deviceTCP, "anri0", 44, outbound: outbound), "Reused device name")
+    check(!deviceAllows(deviceTCP, "anri1", 43, outbound: outbound), "Reused interface index")
+    check(!deviceAllows(deviceTCP, "en0", 14, outbound: outbound), "No Wi-Fi exception")
+    check(!deviceAllows(deviceTCP, "en25", 43, outbound: outbound), "No tethering exception")
+    check(!deviceAllows(ipv4(proto: 6, destinationPort: 443), "anri0", 43, outbound: outbound), "No USB IPv4")
+    check(!deviceAllows(ipv6(source: "fe80::1"), "anri0", 43, outbound: outbound), "No global IPv6")
+    check(!deviceAllows(ipv6(destination: "fe80::2"), "anri0", 43, outbound: outbound), "No global source")
+    check(!deviceAllows(ipv6(destination: "ff0e::1", source: "fe80::1"), "anri0", 43, outbound: outbound), "No global multicast")
+}
+usb.update(["anri0": 43], at: .now.advanced(by: .seconds(-2)))
+check(!deviceAllows(deviceTCP, "anri0", 43), "Expired USB link")
+usb.update([:], at: .now)
+if CommandLine.arguments.contains("--live-usb") {
+    usb.refresh()
+    let index = if_nametoindex("anri0")
+    check(index > 0 && deviceAllows(deviceTCP, "anri0", index), "Connected iPhone direct link")
+    check(!USBDeviceLinks.isDirect("en0"), "Wi-Fi must not be direct")
+    print("Sandbox verified iPhone USB at anri0, index \(index), and rejected Wi-Fi")
+}
+
 // Shrimpy used Tailscale over DERP and UDP alongside a separate VPN.
 let flowStore = TailscaleFlows.shared
 let flowOwner = UUID()

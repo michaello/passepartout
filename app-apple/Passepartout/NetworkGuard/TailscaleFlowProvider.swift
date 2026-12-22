@@ -27,6 +27,7 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
         socketTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: sampling)
         let refresh: @Sendable () -> Void = { [registry, owner] in
+            USBDeviceLinks.shared.refresh()
             let sampled = ContinuousClock.now
             registry.update(owner: owner, sockets: TailscaleSocketSnapshot.capture(), sampledAt: sampled)
         }
