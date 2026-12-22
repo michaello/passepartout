@@ -95,7 +95,7 @@ private extension TunnelContext {
         preferences: AppPreferencesStore,
         cachesURL: URL
     ) throws -> ProductionRuntime {
-        pspLog(.core, .info, "Using Zig runtime")
+        pspLog(.app, .info, "Using Zig runtime")
 
         // This depends on distribution target
         let defaults = appConfiguration.makeTunnelDefaults()
@@ -148,20 +148,9 @@ private extension TunnelContext {
             let processor = appConfiguration.makeTunnelProcessor()
             profile = try processor.willProcess(resolvedProfile)
         } catch {
-            pspLog(.profiles, .fault, "Unable to decode profile: \(error)")
+            pspLog(.profiles, .error, "Unable to decode profile: \(error)")
             throw error
         }
-
-        // Replace the bootstrap logger with the profile-aware logger configured
-        // from the preferences loaded by the tunnel provider.
-        let logFormatter = appConfiguration.makeLogFormatter()
-        _ = pspLogRegister(
-            for: .tunnelProfile(profile.id),
-            with: appConfiguration,
-            preferences: preferences,
-            localURL: appConfiguration.urlForTunnelLog,
-            localMapper: logFormatter.localMapper
-        )
 
         // Clean up residual Swift/Zig mismatches
         var builder = profile.builder()
@@ -181,12 +170,10 @@ private extension TunnelContext {
                 logsSnapshots: false
             ),
             defaults: defaults,
-            logsPrivateData: preferences[\.logsPrivateData],
             cacheDir: cachesURL.path(),
             minDataCountDelta: appConfiguration.constants.tunnel.minDataCountDelta,
             cryptoBackend: CryptoBackend(rawValue: preferences[\.cryptoBackend]),
-            featureFlags: preferences.enabledFlags().daemonFeatureFlags,
-            logger: logger
+            featureFlags: preferences.enabledFlags().daemonFeatureFlags
         )
 
         return ProductionRuntime(
@@ -214,13 +201,4 @@ private struct TaggedProfileCoder: ProfileCoder {
     }
 }
 
-private nonisolated func logger(
-    _ ctx: UnsafeMutableRawPointer?,
-    _ level: Int32,
-    _ message: UnsafePointer<CChar>?
-) {
-    guard let level = ABI.AppLogLevel(partoutCLevel: level),
-          let message else { return }
-    pspLog(.abi, level, String(cString: message))
-}
 #endif

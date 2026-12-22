@@ -18,12 +18,12 @@
 #ifndef AppConstants_webReceiver_H_
 #define AppConstants_webReceiver_H_
 
-#include <partout/json.h>
+#include <partout/models/Helpers.h>
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_webReceiver
+struct  AppConstants_webReceiver final
 {
 
     int32_t port;
@@ -49,8 +49,8 @@ struct  AppConstants_webReceiver
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_webReceiver FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_webReceiver FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_webReceiver& o);

@@ -18,12 +18,12 @@
 #ifndef ProfileTransfer_H_
 #define ProfileTransfer_H_
 
-#include <partout/json.h>
+#include <partout/models/Helpers.h>
 
 namespace Passepartout::Models
 {
 
-struct  ProfileTransfer
+struct  ProfileTransfer final
 {
 
     int64_t received;
@@ -49,8 +49,8 @@ struct  ProfileTransfer
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProfileTransfer FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProfileTransfer FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProfileTransfer& o);

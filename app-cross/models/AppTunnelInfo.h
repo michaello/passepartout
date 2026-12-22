@@ -18,16 +18,16 @@
 #ifndef AppTunnelInfo_H_
 #define AppTunnelInfo_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
 #include "AppProfileStatus.h"
 #include "ProfileTransfer.h"
-#include <partout/json.h>
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  AppTunnelInfo
+struct  AppTunnelInfo final
 {
 
     std::string id;
@@ -57,8 +57,8 @@ struct  AppTunnelInfo
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppTunnelInfo FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppTunnelInfo FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppTunnelInfo& o);

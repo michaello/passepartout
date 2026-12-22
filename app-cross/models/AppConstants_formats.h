@@ -18,13 +18,13 @@
 #ifndef AppConstants_formats_H_
 #define AppConstants_formats_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_formats
+struct  AppConstants_formats final
 {
 
     std::string timestamp;
@@ -49,8 +49,8 @@ struct  AppConstants_formats
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_formats FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_formats FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_formats& o);

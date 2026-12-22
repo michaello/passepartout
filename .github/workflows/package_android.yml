@@ -21,7 +21,7 @@ defaults:
 jobs:
   build_upload:
     name: Build and upload
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 30
     steps:
@@ -36,7 +36,7 @@ jobs:
       - uses: partout-io/setup-zig@main
       - uses: actions/setup-go@v7
         with:
-          go-version: 1.24
+          go-version: 1.25
           cache-dependency-path: partout/src/**/go.sum
       - uses: android-actions/setup-android@v4
         with:

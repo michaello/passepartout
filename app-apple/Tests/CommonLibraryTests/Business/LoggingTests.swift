@@ -6,32 +6,42 @@
 import Partout
 import Testing
 
+// These tests exercise descriptions that read the shared logging preferences.
+@Suite(.serialized)
 struct LoggingTests {
-    @Test
-    func givenPrivateDataPreference_whenConfigureLogging_thenEnablesSensitiveValues() {
+    @Test(arguments: [false, true])
+    func givenPreferences_whenConfigureLogging_thenFactoryReceivesResolvedSettings(extensiveLogging: Bool) {
         var preferences = ABI.AppPreferences.default()
         preferences.logsPrivateData = true
-        var sut = PartoutLogger.Builder()
-
-        sut.configureLogging(
+        preferences.extensiveLogging = extensiveLogging
+        var receivedOptions: LogOptions?
+        var receivedPrivateData: Bool?
+        let url = URL(fileURLWithPath: "unused")
+        PartoutLog.configure(
             preferences: AppPreferencesStore(preferences),
             parameters: .init(
                 tag: "tests",
-                formatter: .init(timestamp: "", message: ""),
+                format: .init(app: "%t - %m", tunnel: "%t - %c %m"),
                 sinceLast: 0,
-                options: .init(
-                    maxLevel: .debug,
+                options: .withDefaults(
+                    maxLevel: .info,
                     maxSize: 0,
-                    maxBufferedLines: 0
+                    maxHistoryLines: 0
                 ),
                 filenames: .init(app: "", tunnel: "")
             ),
-            localURL: nil,
-            localMapper: nil
+            localURL: url,
+            target: .app,
+            configure: { _, options, privateData in
+                #expect(options.format == "%t - %m")
+                receivedOptions = options
+                receivedPrivateData = privateData
+            }
         )
 
-        #expect(sut.logsAddresses)
-        #expect(sut.logsModules)
-        #expect(!sut.logsRawBytes)
+        #expect(receivedPrivateData == true)
+        #expect(receivedOptions?.maxLevel == (extensiveLogging ? .debug : .info))
+        #expect(receivedOptions?.maxSize == 0)
+        #expect(receivedOptions?.maxHistoryLines == 0)
     }
 }

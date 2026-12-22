@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: 2026 Davide De Rosa
+// SPDX-License-Identifier: GPL-3.0
+
+#pragma once
+#include "../../observables/ProfileEditor.h"
+#include "../theme/ThemeDetailView.h"
+#include <memory>
+
+namespace Passepartout {
+class ProfileView final : public ThemeDetailView {
+public:
+    ProfileView(wxWindow *parent, std::shared_ptr<ProfileEditor> editor);
+};
+}

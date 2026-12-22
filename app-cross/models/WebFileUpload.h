@@ -18,13 +18,13 @@
 #ifndef WebFileUpload_H_
 #define WebFileUpload_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  WebFileUpload
+struct  WebFileUpload final
 {
 
     std::string name;
@@ -50,8 +50,8 @@ struct  WebFileUpload
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static WebFileUpload FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static WebFileUpload FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const WebFileUpload& o);

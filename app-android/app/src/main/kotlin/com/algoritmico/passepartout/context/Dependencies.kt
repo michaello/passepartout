@@ -19,10 +19,9 @@ import com.algoritmico.passepartout.business.strategy.GitHubConfigStrategy
 import com.algoritmico.passepartout.business.strategy.GitHubReleaseStrategy
 import com.algoritmico.passepartout.business.strategy.URLFetcher
 import com.algoritmico.passepartout.models.AppConfiguration
-import com.algoritmico.passepartout.models.DistributionTarget
 import com.algoritmico.passepartout.models.Event
 import io.partout.PartoutTunnel
-import io.partout.PartoutWrapper
+import io.partout.PartoutRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -51,7 +50,7 @@ fun AppConfiguration.newConfigManager(
 fun AppConfiguration.newProfileManager(
     logTag: String,
     applicationContext: Context,
-    library: PartoutWrapper,
+    runtime: PartoutRuntime,
     eventConstants: AndroidConstants.Events
 ): ProfileManager {
     val localName = constants.containers.local.lowercase()
@@ -61,7 +60,7 @@ fun AppConfiguration.newProfileManager(
         }
     return ProfileManager(
         logTag,
-        library,
+        runtime,
         FileProfileRepository(logTag, directory),
         eventConstants = eventConstants
     )
@@ -106,11 +105,8 @@ fun AppConfiguration.newVersionChecker(
             }
         ),
         currentVersion = bundle.versionNumber,
-        downloadURL = when (bundle.distributionTarget) {
-            DistributionTarget.appStore -> constants.websites.appStoreDownloadURL
-            DistributionTarget.developerID -> constants.websites.macDownloadURL
-            DistributionTarget.enterprise -> error("No URL for enterprise distribution")
-        },
+        // FIXME: ###, Replace androidPlayDownloadURL in constants.json with the production Google Play URL.
+        downloadURL = constants.websites.androidPlayDownloadURL,
         eventConstants = eventConstants
     )
 }

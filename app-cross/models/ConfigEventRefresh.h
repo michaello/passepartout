@@ -18,20 +18,19 @@
 #ifndef ConfigEventRefresh_H_
 #define ConfigEventRefresh_H_
 
+#include <partout/models/Helpers.h>
 #include "ConfigFlag.h"
-#include <partout/json.h>
-#include <string>
 #include <vector>
-#include <partout/json.h>
+#include <string>
 
 namespace Passepartout::Models
 {
 
-struct  ConfigEventRefresh
+struct  ConfigEventRefresh final
 {
 
     std::vector<Passepartout::Models::ConfigFlag> flags;
-    nlohmann::json data;
+    ::Partout::Json data;
     std::string type = "ConfigEventRefresh";
 
     bool operator==(const ConfigEventRefresh& other) const;
@@ -54,8 +53,8 @@ struct  ConfigEventRefresh
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ConfigEventRefresh FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ConfigEventRefresh FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ConfigEventRefresh& o);

@@ -7,11 +7,11 @@ package com.algoritmico.passepartout.ui.extensions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.algoritmico.passepartout.R
-import com.algoritmico.passepartout.business.extensions.JSON
 import com.algoritmico.passepartout.business.extensions.errorPair
 import com.algoritmico.passepartout.business.extensions.parseErrorInfo
 import com.algoritmico.passepartout.models.AppErrorCode
 import com.algoritmico.passepartout.observables.AppError
+import com.algoritmico.passepartout.observables.ProfileObservableException
 import com.algoritmico.passepartout.observables.fromLastErrorCode
 import io.partout.abi.PartoutException
 import io.partout.models.OpenVPNErrorCode
@@ -24,6 +24,9 @@ import io.partout.models.WireGuardErrorCode
 // Map AppError.Code for ErrorHandler
 @Composable
 fun AppError.localizedMessage(): String {
+    if (cause is ProfileObservableException.AlwaysOnDeletion) {
+        return stringResource(R.string.android_vpn_delete_blocked)
+    }
     val detail = cause?.localizedMessage
     return when (code) {
         AppErrorCode.binaryFile -> stringResource(R.string.errors_app_import_binary)
@@ -60,6 +63,7 @@ fun AppError.localizedMessage(): String {
         AppErrorCode.webReceiver -> stringResource(R.string.errors_app_web_receiver)
         AppErrorCode.ineligibleProfile,
         AppErrorCode.interactiveLogin,
+        AppErrorCode.ioFailure,
         AppErrorCode.notFound,
         AppErrorCode.rateLimit,
         AppErrorCode.systemExtension,
@@ -130,13 +134,12 @@ private fun String.appending(optional: String?, separator: String): String {
 @Composable
 fun Throwable.partoutDescription(): String? {
     if (this !is PartoutException) return null
-    val fallbackMessage =  "${code.value}, payload=${JSON.encodeElement(payload)}"
     return when (code) {
         PartoutErrorCode.openVPN, PartoutErrorCode.wireGuard -> protocolDescription()
         PartoutErrorCode.parsing -> parsingDescription()
         PartoutErrorCode.unknownImportedModule -> stringResource(R.string.errors_app_parsing)
         else -> null
-    } ?: fallbackMessage
+    } ?: stringResource(R.string.errors_app_partout, code.value)
 }
 
 @Composable
@@ -149,6 +152,9 @@ fun PartoutException.parsingDescription(): String {
                 OpenVPNErrorCode.unsupportedCompression -> stringResource(
                     R.string.errors_openvpn_unsupported_compression
                 )
+                // The importer presents a passphrase prompt for these errors.
+                OpenVPNErrorCode.passphraseRequired,
+                OpenVPNErrorCode.unableToDecrypt -> stringResource(R.string.errors_app_other)
                 else -> null
             }
         }

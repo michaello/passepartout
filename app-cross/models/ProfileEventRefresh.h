@@ -18,15 +18,15 @@
 #ifndef ProfileEventRefresh_H_
 #define ProfileEventRefresh_H_
 
-#include "AppProfileHeader.h"
-#include <string>
+#include <partout/models/Helpers.h>
 #include <map>
-#include <partout/json.h>
+#include <string>
+#include "AppProfileHeader.h"
 
 namespace Passepartout::Models
 {
 
-struct  ProfileEventRefresh
+struct  ProfileEventRefresh final
 {
 
     std::map<std::string, Passepartout::Models::AppProfileHeader> headers;
@@ -52,8 +52,8 @@ struct  ProfileEventRefresh
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProfileEventRefresh FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProfileEventRefresh FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProfileEventRefresh& o);

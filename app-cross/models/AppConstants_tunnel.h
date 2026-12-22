@@ -18,16 +18,16 @@
 #ifndef AppConstants_tunnel_H_
 #define AppConstants_tunnel_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include "AppConstants_tunnel_verification.h"
 #include <vector>
-#include <partout/json.h>
+#include "AppConstants_tunnel_verification.h"
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_tunnel
+struct  AppConstants_tunnel final
 {
 
     std::string profileTitleFormat;
@@ -56,8 +56,8 @@ struct  AppConstants_tunnel
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_tunnel FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_tunnel FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_tunnel& o);

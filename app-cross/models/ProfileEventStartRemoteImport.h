@@ -18,13 +18,13 @@
 #ifndef ProfileEventStartRemoteImport_H_
 #define ProfileEventStartRemoteImport_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  ProfileEventStartRemoteImport
+struct  ProfileEventStartRemoteImport final
 {
 
     std::string type = "ProfileEventStartRemoteImport";
@@ -49,8 +49,8 @@ struct  ProfileEventStartRemoteImport
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProfileEventStartRemoteImport FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProfileEventStartRemoteImport FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProfileEventStartRemoteImport& o);

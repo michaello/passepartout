@@ -18,16 +18,16 @@
 #ifndef Issue_H_
 #define Issue_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
 #include <vector>
 #include "IssueAttachment.h"
-#include <partout/json.h>
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  Issue
+struct  Issue final
 {
 
     std::string id;
@@ -58,8 +58,8 @@ struct  Issue
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static Issue FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static Issue FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const Issue& o);

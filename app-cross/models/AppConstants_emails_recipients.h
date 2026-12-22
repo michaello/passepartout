@@ -18,13 +18,13 @@
 #ifndef AppConstants_emails_recipients_H_
 #define AppConstants_emails_recipients_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_emails_recipients
+struct  AppConstants_emails_recipients final
 {
 
     std::string issues;
@@ -50,8 +50,8 @@ struct  AppConstants_emails_recipients
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_emails_recipients FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_emails_recipients FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_emails_recipients& o);

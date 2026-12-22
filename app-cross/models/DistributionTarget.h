@@ -18,12 +18,13 @@
 #ifndef DistributionTarget_H_
 #define DistributionTarget_H_
 
-#include <partout/json.h>
+#include <partout/models/Helpers.h>
+#include <string>
 
 namespace Passepartout::Models
 {
 
-struct  DistributionTarget
+struct  DistributionTarget final
 {
 
     enum eDistributionTarget {
@@ -37,6 +38,10 @@ struct  DistributionTarget
     };
 
     DistributionTarget::eDistributionTarget value = DistributionTarget::eDistributionTarget::INVALID_VALUE_OPENAPI_GENERATED;
+
+    // Canonical schema token, independent of the JSON representation.
+    std::string ToString() const;
+    static DistributionTarget FromString(const std::string& token);
 
     bool operator==(const DistributionTarget& other) const;
     bool operator!=(const DistributionTarget& other) const;
@@ -58,8 +63,8 @@ struct  DistributionTarget
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static DistributionTarget FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static DistributionTarget FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const DistributionTarget& o);

@@ -18,14 +18,14 @@
 #ifndef WebReceiverEventNewUpload_H_
 #define WebReceiverEventNewUpload_H_
 
+#include <partout/models/Helpers.h>
 #include "WebFileUpload.h"
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  WebReceiverEventNewUpload
+struct  WebReceiverEventNewUpload final
 {
 
     Passepartout::Models::WebFileUpload file;
@@ -51,8 +51,8 @@ struct  WebReceiverEventNewUpload
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static WebReceiverEventNewUpload FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static WebReceiverEventNewUpload FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const WebReceiverEventNewUpload& o);

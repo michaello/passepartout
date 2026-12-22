@@ -2,9 +2,7 @@
 
 # [Passepartout][web-home]
 
-[![Unit Tests](https://github.com/partout-io/passepartout/actions/workflows/test.yml/badge.svg)](https://github.com/partout-io/passepartout/actions/workflows/test.yml)
 [![Release](https://github.com/partout-io/passepartout/actions/workflows/release.yml/badge.svg)](https://github.com/partout-io/passepartout/actions/workflows/release.yml)
-
 [![Discuss on GitHub](https://img.shields.io/badge/discuss-GitHub-lightgray.svg)][about-github-discussions]
 [![Join TestFlight](https://img.shields.io/badge/beta-TestFlight-blue.svg)][about-testflight]
 
@@ -98,17 +96,33 @@ By contributing to this project, you are agreeing to the terms stated in the [Co
 
 ## Credits
 
-- [fastlane][credits-fastlane]
+### Libraries
+
 - [GenericJSON][credits-genericjson]
+- [libjpeg-turbo][credits-libjpeg-turbo]
+- [libpng][credits-libpng]
+- [LibTIFF][credits-libtiff]
 - [MbedTLS][credits-mbedtls]
-- [nlohmann_json][credits-nljson]
+- [NanoSVG][credits-nanosvg]
+- [nlohmann/json][credits-nljson]
 - [OpenSSL][credits-openssl]
+- [PCRE2][credits-pcre2]
+- [url.c][credits-url.c]
+- [Wintun][credits-wintun]
+- [WireGuard (Go)][credits-wireguard-go]
+- [wxWidgets][credits-wxwidgets]
+- [zlib][credits-zlib]
+
+### Tools
+
+- [fastlane][credits-fastlane]
 - [SwiftGen][credits-swiftgen]
 - [SwiftLint][credits-swiftlint]
+
+### Contributors
+
 - [Tejas Mehta][credits-tmthecoder] for the implementation of the [OpenVPN XOR patch][credits-tmthecoder-xor]
-- [url.c][credits-url.c]
 - [vaygr][credits-vaygr] for adding Passepartout to [Homebrew Cask][credits-vaygr-cask]
-- [WireGuard (Go)][credits-wireguard-go]
 
 The logo is taken from the awesome Circle Icons set by Nick Roach.
 
@@ -177,17 +191,25 @@ Website: [partout.io/passepartout][web-home] ([FAQ][web-faq])
 [credits-chatgpt]: https://chatgpt.com/
 [credits-fastlane]: https://github.com/fastlane/fastlane
 [credits-genericjson]: https://github.com/iwill/generic-json-swift
+[credits-libjpeg-turbo]: https://github.com/wxWidgets/libjpeg-turbo
+[credits-libpng]: https://github.com/wxWidgets/libpng
+[credits-libtiff]: https://github.com/wxWidgets/libtiff
 [credits-mbedtls]: https://github.com/Mbed-TLS/mbedtls
+[credits-nanosvg]: https://github.com/wxWidgets/nanosvg
 [credits-nljson]: https://github.com/nlohmann/json
 [credits-openssl]: https://github.com/openssl/openssl
+[credits-pcre2]: https://github.com/wxWidgets/pcre
 [credits-swiftgen]: https://github.com/SwiftGen/SwiftGen
 [credits-swiftlint]: https://github.com/realm/SwiftLint
-[credits-tmthecoder]: https://github.com/tmthecoder
 [credits-tmthecoder-xor]: https://github.com/partout-io/tunnelkit/pull/255
+[credits-tmthecoder]: https://github.com/tmthecoder
 [credits-url.c]: https://github.com/cozis/url.c
-[credits-vaygr]: https://github.com/vaygr
 [credits-vaygr-cask]: https://github.com/Homebrew/homebrew-cask/pull/214696
+[credits-vaygr]: https://github.com/vaygr
+[credits-wintun]: https://github.com/WireGuard/wintun
 [credits-wireguard-go]: https://github.com/wireguard/wireguard-go
+[credits-wxwidgets]: https://github.com/wxWidgets/wxWidgets
+[credits-zlib]: https://github.com/wxWidgets/zlib
 
 [web-home]: https://partout.io/passepartout
 [web-blog]: https://partout.io/passepartout/blog/

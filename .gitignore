@@ -3,6 +3,7 @@
 build/
 dist/
 tmp/
+/.zig-cache/
 agents
 /node_modules/
 **/*secret*
@@ -11,4 +12,3 @@ agents
 *.lib
 *.dll
 *.dmg
-

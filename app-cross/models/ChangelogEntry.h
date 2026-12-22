@@ -18,14 +18,14 @@
 #ifndef ChangelogEntry_H_
 #define ChangelogEntry_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  ChangelogEntry
+struct  ChangelogEntry final
 {
 
     int32_t id;
@@ -52,8 +52,8 @@ struct  ChangelogEntry
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ChangelogEntry FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ChangelogEntry FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ChangelogEntry& o);

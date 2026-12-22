@@ -18,14 +18,14 @@
 #ifndef VersionRelease_H_
 #define VersionRelease_H_
 
+#include <partout/models/Helpers.h>
 #include "SemanticVersion.h"
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  VersionRelease
+struct  VersionRelease final
 {
 
     Passepartout::Models::SemanticVersion version;
@@ -51,8 +51,8 @@ struct  VersionRelease
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static VersionRelease FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static VersionRelease FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const VersionRelease& o);

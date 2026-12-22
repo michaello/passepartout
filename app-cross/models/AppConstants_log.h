@@ -18,22 +18,22 @@
 #ifndef AppConstants_log_H_
 #define AppConstants_log_H_
 
-#include "AppConstants_log_filenames.h"
-#include "AppConstants_log_formatter.h"
+#include <partout/models/Helpers.h>
 #include <string>
-#include "LocalLoggerOptions.h"
-#include <partout/json.h>
+#include "AppConstants_log_format.h"
+#include <partout/models/LogOptions.h>
+#include "AppConstants_log_filenames.h"
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_log
+struct  AppConstants_log final
 {
 
     std::string tag;
-    Passepartout::Models::AppConstants_log_formatter formatter;
+    Passepartout::Models::AppConstants_log_format format;
     double sinceLast;
-    Passepartout::Models::LocalLoggerOptions options;
+    Partout::Models::LogOptions options;
     Passepartout::Models::AppConstants_log_filenames filenames;
 
     bool operator==(const AppConstants_log& other) const;
@@ -56,8 +56,8 @@ struct  AppConstants_log
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_log FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_log FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_log& o);

@@ -4,6 +4,7 @@
 
 package com.algoritmico.passepartout.ui
 
+import com.algoritmico.passepartout.business.strategy.WireGuardKeyGenerator
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,9 @@ import com.algoritmico.passepartout.models.AppConfiguration
 import com.algoritmico.passepartout.observables.ConfigObservable
 import com.algoritmico.passepartout.observables.DiagnosticsObservable
 import com.algoritmico.passepartout.observables.ErrorHandler
+import com.algoritmico.passepartout.observables.ProfileImporter
+import com.algoritmico.passepartout.ui.alerts.ImportPassphraseAlert
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.algoritmico.passepartout.observables.ProfileObservable
 import com.algoritmico.passepartout.observables.TunnelObservable
 import com.algoritmico.passepartout.observables.UserPreferencesObservable
@@ -43,15 +47,19 @@ fun PassepartoutApp(
     appConfiguration: AppConfiguration,
     androidConstants: AndroidConstants,
     errorHandler: ErrorHandler,
+    profileImporter: ProfileImporter,
+    wireGuardKeyGenerator: WireGuardKeyGenerator,
     theme: Theme = Theme(),
     onImportProfile: () -> Unit
 ) {
+    val importState by profileImporter.state.collectAsStateWithLifecycle()
     val colorScheme = theme.colorScheme(isDark = isSystemInDarkTheme())
     var lastError by remember {
         mutableStateOf<AppError?>(null)
     }
     CompositionLocalProvider(
         LocalTheme provides theme,
+        LocalWireGuardKeyGenerator provides wireGuardKeyGenerator,
         LocalAppConfiguration provides appConfiguration,
         LocalAndroidConstants provides androidConstants,
         LocalConfigObservable provides configObservable,
@@ -71,6 +79,13 @@ fun PassepartoutApp(
                     logTag,
                     title = appConfiguration.bundle.displayName,
                     onImportProfile = onImportProfile
+                )
+            }
+            importState.passphraseFilename?.let { filename ->
+                ImportPassphraseAlert(
+                    filename = filename,
+                    onDecrypt = profileImporter::submitPassphrase,
+                    onDismiss = profileImporter::skipImport
                 )
             }
             LaunchedEffect(errorHandler) {

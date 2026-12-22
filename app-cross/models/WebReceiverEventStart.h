@@ -18,14 +18,14 @@
 #ifndef WebReceiverEventStart_H_
 #define WebReceiverEventStart_H_
 
-#include <string>
+#include <partout/models/Helpers.h>
 #include "WebsiteWithPasscode.h"
-#include <partout/json.h>
+#include <string>
 
 namespace Passepartout::Models
 {
 
-struct  WebReceiverEventStart
+struct  WebReceiverEventStart final
 {
 
     Passepartout::Models::WebsiteWithPasscode website;
@@ -51,8 +51,8 @@ struct  WebReceiverEventStart
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static WebReceiverEventStart FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static WebReceiverEventStart FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const WebReceiverEventStart& o);

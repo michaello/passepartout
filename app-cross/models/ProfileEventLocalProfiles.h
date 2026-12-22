@@ -18,13 +18,13 @@
 #ifndef ProfileEventLocalProfiles_H_
 #define ProfileEventLocalProfiles_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  ProfileEventLocalProfiles
+struct  ProfileEventLocalProfiles final
 {
 
     std::string type = "ProfileEventLocalProfiles";
@@ -49,8 +49,8 @@ struct  ProfileEventLocalProfiles
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProfileEventLocalProfiles FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProfileEventLocalProfiles FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProfileEventLocalProfiles& o);

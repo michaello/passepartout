@@ -1,33 +1,36 @@
 cmake_minimum_required(VERSION 3.28)
+
+# CMake policies
 # Select per-target MSVC runtime checks before enabling any languages.
 if(POLICY CMP0184)
     cmake_policy(SET CMP0184 NEW)
 endif()
+
+# Normalize installation destinations in this project and its dependencies.
 if(POLICY CMP0177)
     cmake_policy(SET CMP0177 NEW)
     set(CMAKE_POLICY_DEFAULT_CMP0177 NEW)
 endif()
 project(Passepartout LANGUAGES C CXX)
+include("core.cmake")
 
 # No target uses C++ modules, including the C++20 WinRT bridge. Avoid
 # unnecessary dyndep scanning, which can assert in Ninja on rebuilds.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
-if(WIN32)
-    if(NOT MSVC OR CMAKE_VERSION VERSION_LESS 4.0)
-        message(FATAL_ERROR "Windows requires MSVC, the Windows SDK, and CMake 4.0 or newer")
-    endif()
-    string(TOLOWER "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}" PASSEPARTOUT_WINDOWS_ARCH)
-    if(PASSEPARTOUT_WINDOWS_ARCH MATCHES "^(x64|amd64)$")
-        set(PASSEPARTOUT_WINDOWS_ARCH x64)
-    elseif(NOT PASSEPARTOUT_WINDOWS_ARCH STREQUAL "arm64")
-        message(FATAL_ERROR "Unsupported Windows architecture: ${PASSEPARTOUT_WINDOWS_ARCH}")
-    endif()
-endif()
-
+# Application options and output layout
 option(BUILD_APP "Build app executable" OFF)
 set(PASSEPARTOUT_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/logo.png")
 
+if(NOT OUTPUT_DIR)
+    set(OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+
+# Install shared runtimes beside the app and tunnel executables.
+set(CMAKE_INSTALL_BINDIR ".")
+set(CMAKE_INSTALL_LIBDIR ".")
+
+# Dependency archive defaults; caller-supplied locations take precedence.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/prebuilts.cmake")
 if(NOT PP_BUILD_VENDOR_PREBUILT_URL)
     set(PP_BUILD_VENDOR_PREBUILT_URL "${PASSEPARTOUT_PREBUILTS_URL}")
@@ -36,47 +39,39 @@ if(NOT PASSEPARTOUT_WX_PREBUILT_BASE_URL)
     set(PASSEPARTOUT_WX_PREBUILT_BASE_URL "${PASSEPARTOUT_PREBUILTS_URL}")
 endif()
 
-if(MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-endif()
-
-if(NOT OUTPUT_DIR)
-    set(OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
-endif()
-
-# Depend on Partout
+# Partout configuration
 set(PP_BUILD_OUTPUT "${OUTPUT_DIR}")
-# Use native cryptography backed by mbedTLS; do not build OpenSSL.
-set(PP_BUILD_USE_OPENSSL OFF)
-set(PP_BUILD_USE_MBEDTLS ON)
+if(BUILD_APP)
+    set(PP_BUILD_CPP_RUNTIME ON)
+endif()
+if(WIN32)
+    set(PP_BUILD_WINRT ON)
+    set(PP_BUILD_USE_OPENSSL OFF)
+else()
+    set(PP_BUILD_USE_OPENSSL ON)
+endif()
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    set(PP_BUILD_USE_MBEDTLS OFF)
+else()
+    set(PP_BUILD_USE_MBEDTLS ON)
+endif()
 set(PP_BUILD_USE_OPENVPN ON)
 set(PP_BUILD_USE_WIREGUARD ON)
-if(WIN32)
-    set(PP_BUILD_WINDOWS ON)
-    if(NOT BUILD_APP)
-        install(CODE [[
-            message(FATAL_ERROR "Windows installations require app and plugin. Configure with BUILD_APP=ON.")
-        ]])
-    endif()
-    # Stop the packaged host before replacing its shared dependencies.
-    find_program(PLUGIN_POWERSHELL NAMES powershell.exe REQUIRED)
-    set(PLUGIN_STOP_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tunnel/windows/stop-plugin.ps1")
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tunnel/windows/stop-plugin.cmake.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/tunnel/stop-plugin.cmake" @ONLY)
-    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/tunnel/stop-plugin.cmake")
-endif()
+
+# Set the Windows toolchain defaults and register the stop-host install hook
+# before Partout registers installation of its shared libraries.
+include("windows.cmake")
+configure_windows_platform()
 
 add_subdirectory(../partout partout)
 
 # App and plugin runtime outputs share the selected directory.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}")
 
+# Runtime linkage shared by the app, POSIX tunnel, and Windows plugin.
+# The Windows tunnel host loads its plugin without linking Partout directly.
 function(target_link_partout_runtime target)
-    if(WIN32)
-        target_link_libraries(${target} PRIVATE Partout::WindowsRuntime)
-    else()
-        target_link_libraries(${target} PRIVATE Partout::PosixRuntime)
-    endif()
+    target_link_libraries(${target} PRIVATE Partout::Partout)
     if(LINUX)
         target_link_options(${target} PRIVATE
             "LINKER:-rpath-link,${PP_BUILD_OUTPUT}/wg-go/lib"
@@ -84,27 +79,61 @@ function(target_link_partout_runtime target)
     endif()
 endfunction()
 
-# Include file lists
-include("files.cmake")
-
-# Define app target
+# Desktop application (optional)
 if(BUILD_APP)
-    include("core.cmake")
+    configure_application_core()
     add_executable(passepartout ${APP_SOURCES})
-    target_include_directories(passepartout PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/app/include"
-    )
     target_link_partout_runtime(passepartout)
     target_link_libraries(passepartout PRIVATE passepartout-core)
-    if(WIN32)
-        target_link_libraries(passepartout PRIVATE windowsapp runtimeobject)
-        target_compile_definitions(passepartout PRIVATE NOMINMAX)
-        target_compile_options(passepartout PRIVATE /EHsc /permissive- /utf-8)
+
+    # Embed the package logo so desktop icons do not depend on runtime file paths.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PASSEPARTOUT_APP_ICON}")
+    file(READ "${PASSEPARTOUT_APP_ICON}" APP_ICON_HEX HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," APP_ICON_BYTES "${APP_ICON_HEX}")
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/app/ui/theme/AppIconResource.h.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/AppIconResource.h" @ONLY)
+
+    # Load wxWidgets only for the desktop application.
+    include("wx.cmake")
+    target_precompile_headers(passepartout PRIVATE <wx/wx.h> <partout/Json.h>)
+
+    option(BUILD_UI_TESTS "Build native wxWidgets presentation regression tests" OFF)
+    if(BUILD_UI_TESTS)
+        add_executable(passepartout-ui-test
+            app/ui/extensions/StateObserver.cc
+            tests/ThemeDetails.cc tests/ErrorPipeline.cc tests/ObservableFixture.cc
+            app/ui/platform/Presentation.cc app/ui/settings/SettingsView.cc app/ui/diagnostics/IssueReportView.cc
+            app/ui/profile/ModuleDetailView.cc app/ui/profile/modules/DNSView.cc
+            app/ui/profile/modules/IPView.cc app/ui/profile/modules/HTTPProxyView.cc
+            app/ui/profile/modules/OpenVPNView.cc app/ui/profile/modules/WireGuardView.cc
+            app/ui/theme/Theme.cc app/ui/theme/ThemeList.cc
+            app/ui/theme/ThemeDetailView.cc app/ui/theme/ThemeLongContent.cc
+            app/ui/theme/ThemeButtonRow.cc app/ui/theme/ThemeModal.cc
+            app/ui/theme/ThemeContentLink.cc app/ui/extensions/Models+UI.cc
+            app/strings/Strings.cc)
+        target_compile_features(passepartout-ui-test PRIVATE cxx_std_17)
+        target_link_libraries(passepartout-ui-test PRIVATE passepartout-core)
+        if(MSVC)
+            target_compile_options(passepartout-ui-test PRIVATE /utf-8)
+        endif()
+        target_include_directories(passepartout-ui-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+        if(WIN32)
+            target_sources(passepartout-ui-test PRIVATE app/ui/platform/WindowsURLLauncher.cc)
+            target_link_windows_wxwidgets(passepartout-ui-test)
+        else()
+            target_link_system_wxwidgets(passepartout-ui-test)
+        endif()
+        enable_testing()
+        add_test(NAME passepartout-ui COMMAND passepartout-ui-test)
+        if(WIN32)
+            add_custom_command(TARGET passepartout-ui-test POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_RUNTIME_DLLS:passepartout-ui-test> $<TARGET_FILE_DIR:passepartout-ui-test>
+                COMMAND_EXPAND_LISTS)
+        endif()
+        set_tests_properties(passepartout-ui PROPERTIES TIMEOUT 60)
     endif()
 
-    # wxWidgets only required to build app executable
-    include("wx.cmake")
-    target_precompile_headers(passepartout PRIVATE <wx/wx.h>)
 
     if(APPLE)
         set_target_properties(passepartout PROPERTIES
@@ -126,32 +155,29 @@ if(BUILD_APP)
                 "${CMAKE_INSTALL_PREFIX};$<TARGET_PROPERTY:wxWidgets::wxWidgets,INTERFACE_LINK_DIRECTORIES>")
         ]])
     endif()
-    if(MSVC)
-        install(FILES "$<TARGET_PDB_FILE:passepartout>"
-            DESTINATION . CONFIGURATIONS Debug RelWithDebInfo OPTIONAL
-        )
-    endif()
 endif()
 
-# Define tunnel target
+# Tunnel executable (always built)
 add_executable(passepartout-tunnel "")
 if(WIN32)
-    target_sources(passepartout-tunnel PRIVATE tunnel/windows/main.cc)
+    target_sources(passepartout-tunnel PRIVATE tunnel/windows/Main.cc)
+    option(PASSEPARTOUT_WAIT_FOR_DEBUGGER "Wait up to 30 seconds for a debugger before VPN plugin initialization (Debug only)" OFF)
+    if(PASSEPARTOUT_WAIT_FOR_DEBUGGER)
+        target_compile_definitions(passepartout-tunnel PRIVATE $<$<CONFIG:Debug>:PASSEPARTOUT_WAIT_FOR_DEBUGGER>)
+    endif()
 else()
-    target_sources(passepartout-tunnel PRIVATE tunnel/main_posix.c tunnel/common.c)
-endif()
-if(NOT WIN32)
+    target_sources(passepartout-tunnel PRIVATE tunnel/posix/main.c)
     target_link_partout_runtime(passepartout-tunnel)
 endif()
-# Apply native executable settings once to both entry points.
+
+# Native executable properties
+# Windows properties are applied by configure_windows_targets below.
 set(APP_TARGETS passepartout-tunnel)
 if(BUILD_APP)
     list(APPEND APP_TARGETS passepartout)
 endif()
 foreach(APP_TARGET IN LISTS APP_TARGETS)
-    if(WIN32)
-        set_target_properties(${APP_TARGET} PROPERTIES WIN32_EXECUTABLE ON)
-    elseif(APPLE)
+    if(APPLE)
         set_target_properties(${APP_TARGET} PROPERTIES
             MACOSX_RPATH ON
             BUILD_WITH_INSTALL_RPATH TRUE
@@ -170,7 +196,5 @@ install(TARGETS passepartout-tunnel
     RUNTIME DESTINATION .
 )
 
-if(WIN32)
-    include("tunnel/windows/plugin.cmake")
-    include("windows/package.cmake")
-endif()
+# Windows plugin and package; configure after declaring the enabled executables.
+configure_windows_targets()

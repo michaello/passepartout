@@ -18,13 +18,13 @@
 #ifndef Credits_notices_inner_H_
 #define Credits_notices_inner_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  Credits_notices_inner
+struct  Credits_notices_inner final
 {
 
     std::string name;
@@ -50,8 +50,8 @@ struct  Credits_notices_inner
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static Credits_notices_inner FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static Credits_notices_inner FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const Credits_notices_inner& o);

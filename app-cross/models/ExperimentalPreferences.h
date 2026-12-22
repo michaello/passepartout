@@ -18,14 +18,14 @@
 #ifndef ExperimentalPreferences_H_
 #define ExperimentalPreferences_H_
 
+#include <partout/models/Helpers.h>
 #include "ConfigFlag.h"
 #include <vector>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  ExperimentalPreferences
+struct  ExperimentalPreferences final
 {
 
     std::vector<Passepartout::Models::ConfigFlag> ignoredConfigFlags;
@@ -51,8 +51,8 @@ struct  ExperimentalPreferences
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ExperimentalPreferences FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ExperimentalPreferences FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ExperimentalPreferences& o);

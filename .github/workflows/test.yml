@@ -2,15 +2,14 @@ name: Tests
 
 on:
   pull_request:
-    types: [ opened, synchronize ]
+    types: [opened, synchronize, reopened]
     branches:
       - "master"
       - "hotfix/*"
-    paths-ignore:
-      - "README.md"
-      - ".env.*"
-      - "**/*.md"
-      - "app-apple/fastlane/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,5 +17,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Run checks
+    name: Run light checks
     uses: ./.github/workflows/checks.yml
+    with:
+      light: true

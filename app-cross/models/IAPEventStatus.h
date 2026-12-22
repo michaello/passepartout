@@ -18,13 +18,13 @@
 #ifndef IAPEventStatus_H_
 #define IAPEventStatus_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  IAPEventStatus
+struct  IAPEventStatus final
 {
 
     bool isEnabled;
@@ -50,8 +50,8 @@ struct  IAPEventStatus
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static IAPEventStatus FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static IAPEventStatus FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const IAPEventStatus& o);

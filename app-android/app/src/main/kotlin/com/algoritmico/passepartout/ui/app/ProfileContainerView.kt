@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.algoritmico.passepartout.R
 import com.algoritmico.passepartout.business.extensions.runCatchingNonFatal
+import com.algoritmico.passepartout.business.models.InteractiveLogin
 import com.algoritmico.passepartout.models.AppProfileStatus
 import com.algoritmico.passepartout.models.AppTunnelInfo
 import com.algoritmico.passepartout.models.ProfileTransfer
@@ -44,7 +45,7 @@ import com.algoritmico.passepartout.ui.alerts.InteractiveView
 import com.algoritmico.passepartout.ui.alerts.VpnPermissionDeniedAlert
 import com.algoritmico.passepartout.ui.theme.LocalTheme
 import com.algoritmico.passepartout.ui.theme.ThemeProgressView
-import io.partout.models.TaggedProfile
+import com.algoritmico.passepartout.ui.profile.ProfileCoordinator
 import kotlinx.coroutines.launch
 
 @Composable
@@ -66,11 +67,12 @@ fun ProfileContainerView(
     var selectedProfileId by rememberSaveable {
         mutableStateOf<String?>(null)
     }
+    val editor by profileObservable.editor.collectAsStateWithLifecycle()
     var requestedConnection by remember {
         mutableStateOf<RequestedConnection?>(null)
     }
-    var interactiveProfile by remember {
-        mutableStateOf<TaggedProfile?>(null)
+    var interactiveLogin by remember {
+        mutableStateOf<InteractiveLogin?>(null)
     }
     var previousActiveProfiles by remember {
         mutableStateOf<Map<String, AppTunnelInfo>>(emptyMap())
@@ -106,30 +108,33 @@ fun ProfileContainerView(
     fun requestProfileConnection(
         profileId: String,
         enabled: Boolean,
-        profile: TaggedProfile? = null,
-        force: Boolean = false
+        login: InteractiveLogin? = null
     ) {
+        if (tunnelState.policy.alwaysOn == true) {
+            openVpnSettings(context, errorHandler)
+            return
+        }
         val request = RequestedConnection(profileId, enabled)
         requestedConnection = request
         selectProfile(profileId)
         coroutineScope.launch {
             val didStart = runCatchingNonFatal {
                 if (enabled) {
-                    val connectionProfile = profile ?: profileObservable.profile(profileId)
-                    if (connectionProfile == null) {
-                        false
+                    if (login != null) {
+                        tunnelObservable.connect(login)
                     } else {
-                        tunnelObservable.connect(connectionProfile, force = force)
-                        true
+                        val profile = profileObservable.profile(profileId)
+                            ?: return@runCatchingNonFatal false
+                        tunnelObservable.connect(profile)
                     }
                 } else {
                     tunnelObservable.disconnect(profileId)
-                    true
                 }
+                true
             }.getOrElse {
                 when (it) {
                     is TunnelObservableException.Interactive -> {
-                        interactiveProfile = it.profile
+                        interactiveLogin = InteractiveLogin(it.profile)
                         false
                     }
                     else -> {
@@ -137,9 +142,6 @@ fun ProfileContainerView(
                         false
                     }
                 }
-            }
-            if (didStart && profile != null) {
-                interactiveProfile = null
             }
             if (!didStart && requestedConnection == request) {
                 requestedConnection = null
@@ -172,11 +174,20 @@ fun ProfileContainerView(
         }
     }
 
+    LaunchedEffect(tunnelState.policy.alwaysOn) {
+        if (tunnelState.policy.alwaysOn == true) {
+            // A late policy update can reject a stop without a tunnel status change.
+            requestedConnection = null
+            interactiveLogin = null
+        }
+    }
+
     val onProfileSelected: (String) -> Unit = { profileId ->
         if (contextualSelection.isActive) {
             contextualSelection.selectProfile(profileId)
         } else {
             selectProfile(profileId)
+            profileObservable.beginEditing(profileId)
         }
     }
     val onProfileContextualAction: (String) -> Unit = { profileId ->
@@ -198,22 +209,25 @@ fun ProfileContainerView(
         )
     }
 
-    interactiveProfile?.let { profile ->
+    interactiveLogin?.let { login ->
         InteractiveView(
-            profile = profile,
+            login = login,
             onDismiss = {
-                interactiveProfile = null
+                interactiveLogin = null
             },
             onConnect = {
-                interactiveProfile = null
+                interactiveLogin = null
                 requestProfileConnection(
-                    profileId = it.id,
+                    profileId = it.original.id,
                     enabled = true,
-                    profile = it,
-                    force = true
+                    login = it
                 )
             }
         )
+    }
+
+    editor?.let { session ->
+        ProfileCoordinator(session, onDismiss = profileObservable::endEditing)
     }
 
     if (headers.isEmpty()) {
@@ -232,6 +246,7 @@ fun ProfileContainerView(
         modifier = modifier,
         style = style,
         state = ProfileContainerState(
+            isAlwaysOn = tunnelState.policy.alwaysOn == true,
             headers = headers,
             contextualSelection = contextualSelection,
             enabledProfileIds = headers

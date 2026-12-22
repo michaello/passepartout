@@ -18,13 +18,13 @@
 #ifndef ProfileEventStopRemoteImport_H_
 #define ProfileEventStopRemoteImport_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  ProfileEventStopRemoteImport
+struct  ProfileEventStopRemoteImport final
 {
 
     std::string type = "ProfileEventStopRemoteImport";
@@ -49,8 +49,8 @@ struct  ProfileEventStopRemoteImport
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProfileEventStopRemoteImport FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProfileEventStopRemoteImport FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProfileEventStopRemoteImport& o);

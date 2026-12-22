@@ -18,16 +18,20 @@
 #ifndef Credits_licenses_inner_H_
 #define Credits_licenses_inner_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
+#include "Platform.h"
+#include <vector>
+#include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  Credits_licenses_inner
+struct  Credits_licenses_inner final
 {
 
     std::string name;
+    std::optional<std::vector<Passepartout::Models::Platform>> platforms;
     std::string licenseName;
     std::string licenseURL;
 
@@ -51,8 +55,8 @@ struct  Credits_licenses_inner
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static Credits_licenses_inner FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static Credits_licenses_inner FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const Credits_licenses_inner& o);

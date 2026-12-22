@@ -37,6 +37,7 @@
 "views.app_menu.items.quit" = "Quit %@";
 
 "views.diagnostics.title" = "Diagnostics";
+"views.diagnostics.runtime_unavailable" = "Runtime logs are unavailable.";
 "views.diagnostics.sections.live" = "Live log";
 "views.diagnostics.sections.active_profiles" = "Active profiles";
 "views.diagnostics.sections.tunnel" = "Tunnel logs";
@@ -443,16 +444,19 @@
 "errors.app.duplicate" = "Unable to duplicate profile '%@'.";
 "errors.app.empty_products" = "Unable to fetch products, please retry later.";
 "errors.app.empty_profile_name" = "Profile name is empty.";
+"errors.app.encoding" = "Unable to process the data.";
 "errors.app.import.binary" = "Importing a binary file.";
 "errors.app.import.generic" = "Unable to import profiles.";
 "errors.app.incompatible_modules" = "Some active modules are incompatible, try to only activate one of them.";
 "errors.app.incomplete_module" = "Please finish the configuration of the %@ module.";
 "errors.app.ineligible" = "Purchase required";
 "errors.app.invalid_fields" = "Invalid fields.";
+"errors.app.io_failure" = "Unable to read or write data.";
 "errors.app.malformed_module" = "Module %@ is malformed. %@";
 "errors.app.missing_provider_entity" = "No server selected in provider.";
 "errors.app.module_requires_connection" = "The %@ module requires an active connection among the following types: %@.";
 "errors.app.no_active_modules" = "The profile has no active modules.";
+"errors.app.not_found" = "Item not found.";
 "errors.app.other" = "Unable to complete operation.";
 "errors.app.parsing" = "Unable to parse.";
 "errors.app.partout" = "Unable to complete operation (code=%@).";
@@ -546,3 +550,12 @@
 "android.profiles.layout.grid.content_description" = "Grid profiles";
 
 "android.errors.profile_importer.empty" = "Unable to read profile content.";
+
+"android.search.title" = "Search";
+"android.search.clear" = "Clear search";
+"android.vpn.settings" = "VPN Settings";
+"android.vpn.restore_failed" = "Unable to restore VPN";
+"android.vpn.restore_help" = "Open Passepartout to configure a valid profile. If connections without VPN are blocked, use Android VPN Settings to manage Always-on VPN.";
+
+"android.vpn.delete_blocked" = "Manage Always-on VPN in Android VPN Settings before deleting profiles.";
+

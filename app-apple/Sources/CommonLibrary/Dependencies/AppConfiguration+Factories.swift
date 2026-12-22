@@ -95,7 +95,7 @@ extension ABI.AppConfiguration {
     }
 
     public func makeKeychainAndNECoder(
-        _ ctx: PartoutLoggerContext,
+        _ ctx: LogContext,
         bundleIdentifier: String,
         coder: ProfileCoder,
         protection: @escaping @Sendable () throws -> NETunnelProtection = { .disabled }
@@ -132,22 +132,13 @@ extension ABI.AppConfiguration {
         }
     }
 
-    public func makeLogFormatter() -> LogFormatter {
-        FoundationLogFormatter(
-            dateFormat: constants.log.formatter.timestamp,
-            messageFormat: constants.log.formatter.message
-        )
-    }
-
     public func makeNETunnelStrategy(
-        _ ctx: PartoutLoggerContext,
         coder: NEProtocolCoder,
         source: AsyncStream<ProfilesEvent>,
         protection: @escaping @Sendable () throws -> NETunnelProtection = { .disabled }
     ) -> NETunnelStrategy {
         let bundleIdentifier = bundle.bundleString(for: .tunnelId)
         return NETunnelStrategy(
-            ctx,
             bundleIdentifier: bundleIdentifier,
             source: source,
             coder: coder,

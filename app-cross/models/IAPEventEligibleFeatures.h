@@ -18,15 +18,15 @@
 #ifndef IAPEventEligibleFeatures_H_
 #define IAPEventEligibleFeatures_H_
 
+#include <partout/models/Helpers.h>
 #include "AppFeature.h"
-#include <string>
 #include <vector>
-#include <partout/json.h>
+#include <string>
 
 namespace Passepartout::Models
 {
 
-struct  IAPEventEligibleFeatures
+struct  IAPEventEligibleFeatures final
 {
 
     std::vector<Passepartout::Models::AppFeature> features;
@@ -54,8 +54,8 @@ struct  IAPEventEligibleFeatures
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static IAPEventEligibleFeatures FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static IAPEventEligibleFeatures FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const IAPEventEligibleFeatures& o);

@@ -1,2 +1,1 @@
-* Fix minor UI glitches (#1979)
-* Strip tunnel from dup NIO dependency (-2MB) (#1981)
+* Fine-tune crypto vendors by platform

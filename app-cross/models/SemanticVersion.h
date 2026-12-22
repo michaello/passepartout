@@ -18,12 +18,12 @@
 #ifndef SemanticVersion_H_
 #define SemanticVersion_H_
 
-#include <partout/json.h>
+#include <partout/models/Helpers.h>
 
 namespace Passepartout::Models
 {
 
-struct  SemanticVersion
+struct  SemanticVersion final
 {
 
     int32_t major;
@@ -50,8 +50,8 @@ struct  SemanticVersion
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static SemanticVersion FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static SemanticVersion FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const SemanticVersion& o);

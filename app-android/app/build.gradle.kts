@@ -29,6 +29,14 @@ fun releaseSigningValue(name: String): String =
     releaseSigning.getProperty(name)?.takeIf { it.isNotBlank() }
         ?: error("Missing Android release signing property: $name")
 
+val sharedAssets = layout.buildDirectory.dir("generated/assets/shared")
+val syncSharedAssets = tasks.register<Sync>("syncSharedAssets") {
+    from(rootProject.file("../resources")) {
+        include("constants.json", "credits.json", "issue.txt")
+    }
+    into(sharedAssets)
+}
+
 android {
     namespace = "com.algoritmico.passepartout"
     compileSdk = 36
@@ -37,8 +45,8 @@ android {
         applicationId = "com.algoritmico.passepartout"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4190
-        versionName = "3.12.7"
+        versionCode = 4221
+        versionName = "3.12.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -82,19 +90,15 @@ android {
     buildFeatures {
         compose = true
     }
-    ndkVersion = "29.0.14206865"
-    externalNativeBuild {
-        cmake {
-            version = "4.1.2"
-            path = file("src/main/cpp/CMakeLists.txt")
-        }
+    sourceSets.named("main") {
+        assets.directories.add(sharedAssets.get().asFile.absolutePath)
     }
-    sourceSets {
-        getByName("main") {
-            kotlin.directories += "../../partout/cross/android/src"
-        }
-    }
+    ndkVersion = "30.0.16138531"
     buildToolsVersion = "36.0.0"
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncSharedAssets)
 }
 
 play {
@@ -109,6 +113,7 @@ play {
 }
 
 dependencies {
+    implementation(project(":partout"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.runtime.android)
     implementation(libs.androidx.activity.ktx)

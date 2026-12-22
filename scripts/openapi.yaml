@@ -65,6 +65,10 @@ components:
             appStoreDownloadURL:
               type: string
               format: uri
+            androidPlayDownloadURL:
+              type: string
+              format: uri
+              description: Google Play download URL for Android.
             macDownloadURL:
               type: string
               format: uri
@@ -77,6 +81,7 @@ components:
           - homeURL
           - eulaURL
           - appStoreDownloadURL
+          - androidPlayDownloadURL
           - macDownloadURL
           - configTTL
           - betaTTLFactor
@@ -192,20 +197,21 @@ components:
           properties:
             tag:
               type: string
-            formatter:
+            format:
+              description: Log formats for the app and tunnel.
               type: object
               properties:
-                timestamp:
+                app:
                   type: string
-                message:
+                tunnel:
                   type: string
               required:
-              - timestamp
-              - message
+              - app
+              - tunnel
             sinceLast:
               type: number
             options:
-              "$ref": "#/components/schemas/LocalLoggerOptions"
+              "$ref": "#/components/schemas/LogOptions"
             filenames:
               type: object
               properties:
@@ -218,7 +224,7 @@ components:
               - tunnel
           required:
           - tag
-          - formatter
+          - format
           - sinceLast
           - options
           - filenames
@@ -267,6 +273,7 @@ components:
       - ineligibleProfile
       - interactiveLogin
       - invalidField
+      - ioFailure
       - malformedModule
       - moduleRequiresConnection
       - multipleTunnels
@@ -299,6 +306,7 @@ components:
       - ineligibleProfile
       - interactiveLogin
       - invalidField
+      - ioFailure
       - malformedModule
       - moduleRequiresConnection
       - multipleTunnels
@@ -560,22 +568,27 @@ components:
         platforms:
           type: array
           items:
-            "$ref": "#/components/schemas/ConfigBundle.Platform"
+            "$ref": "#/components/schemas/Platform"
         minBuild:
           type: integer
         data:
           type: object
       required:
       - rate
-    ConfigBundle.Platform:
+    ConnectionStatus:
+      type: object
+    Platform:
+      type: string
       x-enum-varnames:
       - android
       - apple
+      - unixLike
+      - windows
       enum:
       - android
       - apple
-    ConnectionStatus:
-      type: object
+      - unixLike
+      - windows
     Credits:
       type: object
       properties:
@@ -586,6 +599,11 @@ components:
             properties:
               name:
                 type: string
+              platforms:
+                description: Applicable platforms; omitted or null means all platforms.
+                type: array
+                items:
+                  "$ref": "#/components/schemas/Platform"
               licenseName:
                 type: string
               licenseURL:
@@ -754,40 +772,8 @@ components:
       required:
       - filename
       - content
-    LocalLoggerOptions:
+    LogOptions:
       type: object
-      properties:
-        maxLevel:
-          "$ref": "#/components/schemas/LocalLoggerOptions.MaxLevel"
-        maxSize:
-          type: integer
-          description: Maximum size in bytes
-        maxBufferedLines:
-          type: integer
-        maxAge:
-          type:
-          - number
-          - 'null'
-          description: Optional maximum age in seconds
-      required:
-      - maxLevel
-      - maxSize
-      - maxBufferedLines
-    LocalLoggerOptions.MaxLevel:
-      type: integer
-      x-enum-varnames:
-      - fault
-      - error
-      - notice
-      - info
-      - debug
-      enum:
-      - 0
-      - 1
-      - 2
-      - 3
-      - 4
-      description: DebugLog.Level (0=fault, 1=error, 2=notice, 3=info, 4=debug)
     MixedEventShouldReconnect:
       type: object
       additionalProperties: false
@@ -987,7 +973,6 @@ components:
           type: string
       required:
       - type
-      - release
     VersionRelease:
       type: object
       additionalProperties: false

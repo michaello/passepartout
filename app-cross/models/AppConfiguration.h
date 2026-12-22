@@ -18,14 +18,14 @@
 #ifndef AppConfiguration_H_
 #define AppConfiguration_H_
 
-#include "AppConstants.h"
+#include <partout/models/Helpers.h>
 #include "AppBundle.h"
-#include <partout/json.h>
+#include "AppConstants.h"
 
 namespace Passepartout::Models
 {
 
-struct  AppConfiguration
+struct  AppConfiguration final
 {
 
     Passepartout::Models::AppBundle bundle;
@@ -51,8 +51,8 @@ struct  AppConfiguration
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConfiguration FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConfiguration FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConfiguration& o);

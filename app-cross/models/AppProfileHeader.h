@@ -18,18 +18,18 @@
 #ifndef AppProfileHeader_H_
 #define AppProfileHeader_H_
 
-#include "AppFeature.h"
+#include <partout/models/Helpers.h>
 #include <string>
 #include <partout/models/ModuleType.h>
 #include <vector>
 #include "ProfileSharingFlag.h"
-#include <partout/json.h>
+#include "AppFeature.h"
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  AppProfileHeader
+struct  AppProfileHeader final
 {
 
     std::string id;
@@ -61,8 +61,8 @@ struct  AppProfileHeader
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppProfileHeader FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppProfileHeader FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppProfileHeader& o);

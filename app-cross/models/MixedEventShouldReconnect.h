@@ -18,14 +18,14 @@
 #ifndef MixedEventShouldReconnect_H_
 #define MixedEventShouldReconnect_H_
 
-#include <partout/models/TaggedProfile.h>
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
+#include <partout/models/TaggedProfile.h>
 
 namespace Passepartout::Models
 {
 
-struct  MixedEventShouldReconnect
+struct  MixedEventShouldReconnect final
 {
 
     std::string type = "MixedEventShouldReconnect";
@@ -51,8 +51,8 @@ struct  MixedEventShouldReconnect
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static MixedEventShouldReconnect FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static MixedEventShouldReconnect FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const MixedEventShouldReconnect& o);

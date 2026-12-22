@@ -18,17 +18,17 @@
 #ifndef AppPreferences_H_
 #define AppPreferences_H_
 
+#include <partout/models/Helpers.h>
 #include "ConfigFlag.h"
+#include <vector>
 #include <string>
 #include "ExperimentalPreferences.h"
-#include <vector>
-#include <partout/json.h>
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  AppPreferences
+struct  AppPreferences final
 {
 
     std::vector<Passepartout::Models::ConfigFlag> configFlags;
@@ -63,8 +63,8 @@ struct  AppPreferences
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppPreferences FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppPreferences FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppPreferences& o);

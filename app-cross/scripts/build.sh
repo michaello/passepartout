@@ -66,8 +66,6 @@ dist_dir="$app_cross_dir/dist"
 
 cmake_opts+=("-DCMAKE_BUILD_TYPE=$build_type")
 cmake_opts+=("-DOUTPUT_DIR=$output_dir")
-cmake_opts+=("-DCMAKE_INSTALL_LIBDIR=.")
-cmake_opts+=("-DCMAKE_INSTALL_BINDIR=.")
 
 if [[ $build_app == 1 ]]; then
     cmake_opts+=("-DBUILD_APP=ON")
@@ -83,7 +81,7 @@ if [[ ! -d "$bin_dir" ]]; then
     mkdir "$bin_dir"
 fi
 if [[ $gen_build == 1 ]]; then
-    "$script_dir/gen-cmake-files.sh"
+    python3 "$script_dir/gen-cmake-files.py"
     pushd "$build_dir"
     cmake --fresh -G Ninja "${cmake_opts[@]}" "$app_cross_dir"
 else

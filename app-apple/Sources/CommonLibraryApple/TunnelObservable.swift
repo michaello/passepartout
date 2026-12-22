@@ -7,14 +7,12 @@
 @MainActor @Observable
 public final class TunnelObservable {
     public struct Logging {
-        public let maxDebugLogLevel: DebugLog.Level
+        public let maxDebugLogLevel: LogLevel
         public let sinceLast: Double
-        public let formatter: LogFormatter?
 
-        public init(maxDebugLogLevel: DebugLog.Level, sinceLast: Double, formatter: LogFormatter?) {
+        public init(maxDebugLogLevel: LogLevel, sinceLast: Double) {
             self.maxDebugLogLevel = maxDebugLogLevel
             self.sinceLast = sinceLast
-            self.formatter = formatter
         }
     }
 
@@ -32,7 +30,7 @@ public final class TunnelObservable {
 
     private let logging: Logging?
 
-    private let logRequest = TunnelLogRequest()
+    private let logRequest = SingleAsyncRequest<[String]>()
 
     private let willInstall: WillInstallBlock?
 
@@ -68,7 +66,7 @@ public final class TunnelObservable {
 
 extension TunnelObservable {
     public func install(_ profile: Profile) async throws {
-        pspLog(.core, .notice, "Install profile \(profile.id)...")
+        pspLog(.app, .notice, "Install profile \(profile.id)...")
         try await installAndConnect(false, with: profile, force: false)
     }
 
@@ -77,7 +75,7 @@ extension TunnelObservable {
     }
 
     public func connect(to profile: Profile, force: Bool) async throws {
-        pspLog(.core, .notice, "Connect to profile \(profile.id)...")
+        pspLog(.app, .notice, "Connect to profile \(profile.id)...")
         try await installAndConnect(true, with: profile, force: force)
     }
 
@@ -92,7 +90,7 @@ extension TunnelObservable {
     }
 
     public func disconnect(from profileId: Profile.ID) async throws {
-        pspLog(.core, .notice, "Disconnect...")
+        pspLog(.app, .notice, "Disconnect...")
         try await tunnel.disconnect(from: profileId)
     }
 
@@ -104,17 +102,17 @@ extension TunnelObservable {
             var formatted: [String] = []
             for line in lines {
                 guard !Task.isCancelled else { return [] }
-                formatted.append(logging.formatter?.formattedLog(timestamp: line.timestamp, message: line.message) ?? line.message)
+                formatted.append(line.message)
             }
             return formatted
-        }
+        } ?? []
     }
 
     private func currentLog(logging: Logging) async -> [ABI.LogLine] {
-        var maxLevel = logging.maxDebugLogLevel
-        if preferences?[\.extensiveLogging] == true {
-            maxLevel = .debug
-        }
+        let maxLevel = pspLogLevel(
+            extensiveLogging: preferences?[\.extensiveLogging] == true,
+            defaultLevel: logging.maxDebugLogLevel
+        )
         // TODO: #218, handle multiple profiles
         guard let firstProfileId = tunnel.snapshots.first?.key else {
             return []
@@ -126,7 +124,7 @@ extension TunnelObservable {
         guard !Task.isCancelled else { return [] }
         switch output {
         case .debugLog(let log):
-            return log.lines.map {
+            return log.map {
                 ABI.LogLine(timestamp: $0.timestamp, message: $0.message)
             }
         default:
@@ -181,7 +179,7 @@ extension TunnelObservable {
             do {
                 try await self?.tunnel.prepare(purge: false)
             } catch {
-                pspLog(.core, .fault, "Unable to prepare tunnel: \(error)")
+                pspLog(.app, .fault, "Unable to prepare tunnel: \(error)")
             }
             for await snapshots in tunnelEvents {
                 guard let self else { return }
@@ -213,7 +211,7 @@ extension TunnelObservable {
                     networkProtection?.updateTunnel(.disconnected)
                 }
             }
-            pspLog(.core, .debug, "Tunnel snapshots subscription terminated")
+            pspLog(.app, .debug, "Tunnel snapshots subscription terminated")
         }
         subscriptions = [tunnelSubscription]
     }
@@ -225,7 +223,7 @@ extension TunnelObservable {
 
         let status = tunnelStatus(for: profile.id)
         guard [.active, .activating].contains(status) else {
-            pspLog(.core, .debug, "\tConnection is not active (\(status)), do nothing")
+            pspLog(.app, .debug, "\tConnection is not active (\(status)), do nothing")
             return
         }
 
@@ -240,22 +238,22 @@ extension TunnelObservable {
                 }
             }
             do {
-                pspLog(.core, .info, "\tReconnect profile \(profile.id)")
+                pspLog(.app, .info, "\tReconnect profile \(profile.id)")
                 try await disconnect(from: profile.id)
                 guard !Task.isCancelled else { return }
                 do {
                     try await connect(to: profile)
                 } catch ABI.AppError.interactiveLogin {
-                    pspLog(.core, .info, "\tProfile \(profile.id) is interactive, do not reconnect")
+                    pspLog(.app, .info, "\tProfile \(profile.id) is interactive, do not reconnect")
                 } catch is CancellationError {
                     return
                 } catch {
-                    pspLog(.core, .error, "\tUnable to reconnect profile \(profile.id): \(error)")
+                    pspLog(.app, .error, "\tUnable to reconnect profile \(profile.id): \(error)")
                 }
             } catch is CancellationError {
                 return
             } catch {
-                pspLog(.core, .error, "\tUnable to reinstate connection on save profile \(profile.id): \(error)")
+                pspLog(.app, .error, "\tUnable to reinstate connection on save profile \(profile.id): \(error)")
             }
         }
     }

@@ -18,22 +18,22 @@
 #ifndef AppConstants_H_
 #define AppConstants_H_
 
-#include "AppConstants_formats.h"
-#include "AppConstants_webReceiver.h"
+#include <partout/models/Helpers.h>
 #include "AppConstants_containers.h"
-#include "AppConstants_log.h"
+#include "AppConstants_websites.h"
 #include "AppConstants_github.h"
 #include "AppConstants_emails.h"
-#include "AppConstants_iap.h"
-#include "AppConstants_websites.h"
+#include "AppConstants_formats.h"
 #include "AppConstants_tunnel.h"
 #include "AppConstants_url.h"
-#include <partout/json.h>
+#include "AppConstants_iap.h"
+#include "AppConstants_webReceiver.h"
+#include "AppConstants_log.h"
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants
+struct  AppConstants final
 {
 
     int32_t deviceIdLength;
@@ -68,8 +68,8 @@ struct  AppConstants
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants& o);

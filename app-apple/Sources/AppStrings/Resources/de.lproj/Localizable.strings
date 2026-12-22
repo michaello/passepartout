@@ -39,16 +39,19 @@
 "errors.app.duplicate" = "Profil '%@' konnte nicht dupliziert werden.";
 "errors.app.empty_products" = "Produkte konnten nicht abgerufen werden, bitte versuche es später erneut.";
 "errors.app.empty_profile_name" = "Profilname ist leer.";
+"errors.app.encoding" = "Die Daten konnten nicht verarbeitet werden.";
 "errors.app.import.binary" = "Eine Binärdatei wird importiert.";
 "errors.app.import.generic" = "Profile konnten nicht importiert werden.";
 "errors.app.incompatible_modules" = "Einige aktive Module sind inkompatibel, versuche, nur eines von ihnen zu aktivieren.";
 "errors.app.incomplete_module" = "Bitte schließen Sie die Konfiguration des %@-Moduls ab.";
 "errors.app.ineligible" = "Kauf erforderlich";
 "errors.app.invalid_fields" = "Ungültige Felder.";
+"errors.app.io_failure" = "Die Daten konnten nicht gelesen oder geschrieben werden.";
 "errors.app.malformed_module" = "Modul %@ ist fehlerhaft. %@";
 "errors.app.missing_provider_entity" = "Kein Server beim Anbieter ausgewählt.";
 "errors.app.module_requires_connection" = "Das Modul %@ erfordert eine aktive Verbindung eines der folgenden Typen: %@.";
 "errors.app.no_active_modules" = "Das Profil hat keine aktiven Module.";
+"errors.app.not_found" = "Eintrag nicht gefunden.";
 "errors.app.other" = "Operation konnte nicht abgeschlossen werden.";
 "errors.app.parsing" = "Konnte nicht analysiert werden.";
 "errors.app.partout" = "Operation konnte nicht abgeschlossen werden (Code=%@).";
@@ -335,6 +338,7 @@
 "views.diagnostics.sections.live" = "Live-Protokoll";
 "views.diagnostics.sections.tunnel" = "Tunnel-Protokolle";
 "views.diagnostics.title" = "Diagnose";
+"views.diagnostics.runtime_unavailable" = "Laufzeitprotokolle sind nicht verfügbar.";
 "views.donate.alerts.thank_you.message" = "Das bedeutet mir viel, und ich hoffe wirklich, dass du die App weiterhin nutzt und bewirbst.";
 "views.donate.sections.main.footer" = "Wenn du meine Arbeit schätzt, sind hier ein paar Beiträge, die du sofort spenden kannst. Du wirst nur einmal pro Spende berechnet und du kannst mehrere Spenden machen.";
 "views.donate.title" = "Spenden";
@@ -453,3 +457,9 @@
 "web_uploader.title" = "Auf Apple TV hochladen";
 "views.tv.profiles.import_local" = "Profil importieren";
 "views.tv.connection_profiles.web_import_description" = "Teile ein Profil über iCloud oder wähle „Profil importieren“, um einen QR-Code anzuzeigen. Scanne ihn mit Passepartout auf deinem iPhone, iPad oder Mac, um ein Profil an diesen Fernseher zu senden, oder lade eine Konfigurationsdatei über einen Webbrowser hoch.";
+"android.search.title" = "Suchen";
+"android.search.clear" = "Suche löschen";
+"android.vpn.settings" = "VPN-Einstellungen";
+"android.vpn.restore_failed" = "VPN konnte nicht wiederhergestellt werden";
+"android.vpn.restore_help" = "Öffne Passepartout, um ein gültiges Profil zu konfigurieren. Wenn Verbindungen ohne VPN blockiert sind, verwalte das durchgehend aktive VPN in den VPN-Einstellungen von Android.";
+"android.vpn.delete_blocked" = "Verwalte das durchgehend aktive VPN in den VPN-Einstellungen von Android, bevor du Profile löschst.";

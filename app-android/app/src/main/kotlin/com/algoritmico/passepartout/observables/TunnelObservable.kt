@@ -5,6 +5,7 @@
 package com.algoritmico.passepartout.observables
 
 import android.content.Intent
+import com.algoritmico.passepartout.business.models.InteractiveLogin
 import com.algoritmico.passepartout.context.AppLog
 import androidx.datastore.preferences.core.Preferences
 import com.algoritmico.passepartout.PassepartoutVpnService
@@ -18,6 +19,7 @@ import com.algoritmico.passepartout.models.Event
 import com.algoritmico.passepartout.models.ProfileEventDelete
 import com.algoritmico.passepartout.models.ProfileTransfer
 import io.partout.PartoutTunnel
+import io.partout.vpn.VpnPolicy
 import io.partout.extensions.isInteractive
 import io.partout.models.TaggedProfile
 import io.partout.models.TunnelSnapshot
@@ -54,7 +56,7 @@ sealed class TunnelObservableException: Exception() {
 class TunnelObservable(
     private val logTag: String,
     private val tunnel: PartoutTunnel,
-    profileManager: ProfileManager,
+    private val profileManager: ProfileManager,
     storeFlow: Flow<Preferences>,
     coroutineScope: CoroutineScope
 ) : Closeable {
@@ -76,6 +78,12 @@ class TunnelObservable(
         profileManager.events
             .onEach(::onUpdate)
             .launchIn(scope)
+    }
+
+    suspend fun connect(login: InteractiveLogin) {
+        val profile = login.connectionProfile()
+        profileManager.save(profile)
+        connect(profile, force = true)
     }
 
     suspend fun connect(profile: TaggedProfile, force: Boolean = false) {
@@ -134,6 +142,10 @@ class TunnelObservable(
         return json
     }
 
+    fun refresh() {
+        tunnel.requestSnapshot()
+    }
+
     fun onVpnPermissionResult(isGranted: Boolean) {
         if (isGranted) {
             tunnel.onVpnPermissionResult(true)
@@ -161,6 +173,7 @@ class TunnelObservable(
         _state.update {
             it.copy(
                 activeProfiles = tunnelState.toState().activeProfiles,
+                policy = tunnelState.policy,
                 revision = tunnelState.revision
             )
         }
@@ -180,6 +193,7 @@ class TunnelObservable(
     }
 
     data class State(
+        val policy: VpnPolicy = VpnPolicy(),
         val activeProfiles: Map<String, AppTunnelInfo> = emptyMap(),
         val isVpnPermissionDenied: Boolean = false,
         val revision: Long = 0L
@@ -206,6 +220,7 @@ class TunnelObservable(
 
     private fun PartoutTunnel.State.toState(): State {
         return State(
+            policy = policy,
             activeProfiles = snapshots.mapValues {
                 it.value.toAppTunnelInfo()
             },

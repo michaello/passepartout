@@ -18,13 +18,13 @@
 #ifndef IAPEventLoadReceipt_H_
 #define IAPEventLoadReceipt_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  IAPEventLoadReceipt
+struct  IAPEventLoadReceipt final
 {
 
     bool isLoading;
@@ -50,8 +50,8 @@ struct  IAPEventLoadReceipt
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static IAPEventLoadReceipt FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static IAPEventLoadReceipt FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const IAPEventLoadReceipt& o);

@@ -18,13 +18,13 @@
 #ifndef WebReceiverEventUploadFailure_H_
 #define WebReceiverEventUploadFailure_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  WebReceiverEventUploadFailure
+struct  WebReceiverEventUploadFailure final
 {
 
     std::string error;
@@ -50,8 +50,8 @@ struct  WebReceiverEventUploadFailure
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static WebReceiverEventUploadFailure FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static WebReceiverEventUploadFailure FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const WebReceiverEventUploadFailure& o);

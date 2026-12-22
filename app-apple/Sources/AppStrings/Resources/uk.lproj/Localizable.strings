@@ -39,16 +39,19 @@
 "errors.app.duplicate" = "Не вдалося дублювати профіль '%@'.";
 "errors.app.empty_products" = "Не вдалося отримати продукти, спробуйте пізніше.";
 "errors.app.empty_profile_name" = "Ім'я профілю порожнє.";
+"errors.app.encoding" = "Не вдалося обробити дані.";
 "errors.app.import.binary" = "Імпортується двійковий файл.";
 "errors.app.import.generic" = "Не вдалося імпортувати профілі.";
 "errors.app.incompatible_modules" = "Деякі активні модулі несумісні, спробуйте активувати лише один.";
 "errors.app.incomplete_module" = "Будь ласка, завершіть налаштування модуля %@.";
 "errors.app.ineligible" = "Потрібна покупка";
 "errors.app.invalid_fields" = "Некоректні поля.";
+"errors.app.io_failure" = "Не вдалося прочитати або записати дані.";
 "errors.app.malformed_module" = "Модуль %@ некоректний. %@";
 "errors.app.missing_provider_entity" = "Не вибрано сервер у постачальника.";
 "errors.app.module_requires_connection" = "Модуль %@ потребує активного з’єднання одного з таких типів: %@.";
 "errors.app.no_active_modules" = "Профіль не має активних модулів.";
+"errors.app.not_found" = "Елемент не знайдено.";
 "errors.app.other" = "Не вдалося завершити операцію.";
 "errors.app.parsing" = "Не вдалося розібрати.";
 "errors.app.partout" = "Не вдалося виконати операцію (код=%@).";
@@ -335,6 +338,7 @@
 "views.diagnostics.sections.live" = "Живий журнал";
 "views.diagnostics.sections.tunnel" = "Журнали тунелю";
 "views.diagnostics.title" = "Діагностика";
+"views.diagnostics.runtime_unavailable" = "Журнали роботи недоступні.";
 "views.donate.alerts.thank_you.message" = "Це багато значить для мене, і я щиро сподіваюся, що ви продовжите користуватися та просувати цей додаток.";
 "views.donate.sections.main.footer" = "Якщо ви хочете висловити вдячність за мою роботу, ось кілька сум, які ви можете пожертвувати миттєво. З вас буде стягнуто плату лише один раз за пожертву, і ви можете жертвувати кілька разів.";
 "views.donate.title" = "Зробіть пожертву";
@@ -453,3 +457,9 @@
 "web_uploader.title" = "Завантажити на Apple TV";
 "views.tv.profiles.import_local" = "Імпортувати профіль";
 "views.tv.connection_profiles.web_import_description" = "Поділіться профілем через iCloud або виберіть «Імпортувати профіль», щоб відобразити QR-код. Відскануйте його за допомогою Passepartout на iPhone, iPad чи Mac, щоб надіслати профіль на цей телевізор, або завантажте файл конфігурації через веббраузер.";
+"android.search.title" = "Пошук";
+"android.search.clear" = "Очистити пошук";
+"android.vpn.settings" = "Налаштування VPN";
+"android.vpn.restore_failed" = "Не вдалося відновити VPN";
+"android.vpn.restore_help" = "Відкрийте Passepartout, щоб налаштувати коректний профіль. Якщо з’єднання без VPN заблоковано, скористайтеся налаштуваннями VPN в Android для керування постійним з’єднанням VPN.";
+"android.vpn.delete_blocked" = "Перш ніж видаляти профілі, змініть параметри постійного з’єднання VPN у налаштуваннях VPN в Android.";

@@ -18,13 +18,13 @@
 #ifndef AppConstants_log_filenames_H_
 #define AppConstants_log_filenames_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_log_filenames
+struct  AppConstants_log_filenames final
 {
 
     std::string app;
@@ -50,8 +50,8 @@ struct  AppConstants_log_filenames
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_log_filenames FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_log_filenames FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_log_filenames& o);

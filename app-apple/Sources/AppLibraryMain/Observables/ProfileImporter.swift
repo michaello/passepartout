@@ -39,7 +39,7 @@ final class ProfileImporter {
                     withPassphrase.append(url)
                     continue
                 default:
-                    pspLog(.core, .fault, "Unable to import URL: \(error)")
+                    pspLog(.profiles, .fault, "Unable to import URL: \(error)")
                     throw appError
                 }
             }
@@ -55,6 +55,7 @@ final class ProfileImporter {
         url: URL,
         block: @escaping ImportBlock
     ) async throws {
+        defer { scheduleNextImport() }
         do {
             try await importURL(
                 url,
@@ -62,10 +63,10 @@ final class ProfileImporter {
                 block: block
             )
             urlsRequiringPassphrase.removeFirst()
-            scheduleNextImport()
         } catch {
-            scheduleNextImport()
-            throw error
+            guard case .partout(let cause) = ABI.AppError(error), cause.isOpenVPNPassphraseRequired else {
+                throw error
+            }
         }
     }
 

@@ -18,13 +18,13 @@
 #ifndef AppConstants_github_H_
 #define AppConstants_github_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  AppConstants_github
+struct  AppConstants_github final
 {
 
     std::string discussionsURL;
@@ -52,8 +52,8 @@ struct  AppConstants_github
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppConstants_github FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppConstants_github FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppConstants_github& o);

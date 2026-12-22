@@ -18,17 +18,17 @@
 #ifndef AppBundle_H_
 #define AppBundle_H_
 
+#include <partout/models/Helpers.h>
 #include "DistributionTarget.h"
 #include <string>
 #include "AppUserLevel.h"
 #include <map>
-#include <partout/json.h>
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  AppBundle
+struct  AppBundle final
 {
 
     Passepartout::Models::DistributionTarget distributionTarget;
@@ -58,8 +58,8 @@ struct  AppBundle
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static AppBundle FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static AppBundle FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const AppBundle& o);

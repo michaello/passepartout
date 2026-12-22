@@ -25,24 +25,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             distributionTarget: distributionTarget,
             buildTarget: .tunnel
         )
-        let logFormatter = appConfiguration.makeLogFormatter()
-
-        // Register essential logger ASAP because the profile context
-        // can only be defined after decoding the profile. We would
-        // in fact miss profile decoding errors. Re-register the
-        // profile-aware context later.
-        _ = pspLogRegister(
-            for: .tunnelGlobal,
-            with: appConfiguration,
-            preferences: AppPreferencesStore(),
-            localURL: appConfiguration.urlForTunnelLog,
-            localMapper: logFormatter.localMapper
-        )
-        pspLog(.core, .notice, "Partout version: \(PartoutRuntime.version)")
-        pspLog(.core, .notice, "Partout version (Swift): \(PartoutCore.version)")
-
         // The app may propagate its local preferences on manual start
         let isInteractive = options?[TunnelObservable.Options.isManualKey] == true as NSNumber
+        var invalidStartPreferences = false
         let startPreferences: ABI.AppPreferences? = {
             guard let encodedPreferences = options?[TunnelObservable.Options.appPreferences] as? Data else {
                 return nil
@@ -50,7 +35,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             do {
                 return try ABI.decode(ABI.AppPreferences.self, from: encodedPreferences)
             } catch {
-                pspLog(.core, .error, "Unable to decode startTunnel() preferences")
+                invalidStartPreferences = true
                 return nil
             }
         }()
@@ -59,19 +44,28 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let preferences = AppPreferencesStore({
             let persistedPreferences = UserDefaultsAppPreferences(defaults: .standard)
             if let startPreferences {
-                pspLog(.core, .info, "PTP: Decoded preferences: \(startPreferences)")
                 persistedPreferences.copy(startPreferences)
                 assert(persistedPreferences.serialized() == startPreferences)
-                return startPreferences
             }
-            pspLog(.core, .info, "PTP: Existing preferences: \(persistedPreferences)")
             return persistedPreferences
         }())
 
-        // A new redacted session must not inherit sensitive buffered or persisted lines.
-        if !preferences[\.logsPrivateData] {
-            try PartoutLogger.default.resetLog()
+        // Register once with the loaded preferences, before decoding the profile.
+        pspLogRegister(
+            for: .tunnel,
+            with: appConfiguration,
+            preferences: preferences,
+            localURL: appConfiguration.urlForTunnelLog,
+            configure: { PartoutLoggingBackend.configure(url: $0, options: $1, privateData: $2) }
+        )
+        pspLog(.app, .notice, "Partout version: \(PartoutRuntime.version)")
+        pspLog(.app, .notice, "Partout version (Swift): \(PartoutCore.version)")
+        if invalidStartPreferences {
+            pspLog(.app, .error, "Unable to decode startTunnel() preferences")
         }
+
+        let preferenceSource = startPreferences == nil ? "persisted" : "app start"
+        pspLog(.app, .info, "PTP: Preferences (\(preferenceSource)): \(preferences.serialized())")
 
         // Create the tunnel context
         let context = try await TunnelContext.forProduction(
@@ -80,25 +74,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             preferences: preferences
         )
         self.context = context
-        context.log(.core, .notice, "Start PTP")
+        context.log(.app, .notice, "Start PTP")
         try await context.start(isInteractive: isInteractive)
     }
 
     override func stopTunnel(with reason: NEProviderStopReason) async {
         guard let context else { return }
-        pspLog(.core, .notice, "Stop PTP, reason: \(String(describing: reason))")
+        pspLog(.app, .notice, "Stop PTP, reason: \(String(describing: reason))")
         await context.stop()
     }
 
     override func cancelTunnelWithError(_ error: Error?) {
-        pspLog(.core, .info, "Cancel PTP, error: \(String(describing: error))")
+        pspLog(.app, .info, "Cancel PTP, error: \(String(describing: error))")
         context?.cancel(error)
         super.cancelTunnelWithError(error)
     }
 
     override func handleAppMessage(_ messageData: Data) async -> Data? {
         guard let context else { return nil }
-        pspLog(.core, .debug, "Handle PTP message")
         return await context.sendMessage(messageData)
     }
 

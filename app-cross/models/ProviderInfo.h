@@ -18,14 +18,14 @@
 #ifndef ProviderInfo_H_
 #define ProviderInfo_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
-#include <partout/json.h>
 #include <optional>
 
 namespace Passepartout::Models
 {
 
-struct  ProviderInfo
+struct  ProviderInfo final
 {
 
     std::string providerId;
@@ -51,8 +51,8 @@ struct  ProviderInfo
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProviderInfo FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProviderInfo FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProviderInfo& o);

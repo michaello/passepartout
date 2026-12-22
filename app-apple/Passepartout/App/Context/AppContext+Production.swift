@@ -33,15 +33,14 @@ extension AppContext {
             UserDefaultsAppPreferences(defaults: defaults)
         )
 
-        let logFormatter = appConfiguration.makeLogFormatter()
-        let ctx = pspLogRegister(
+        pspLogRegister(
             for: .app,
             with: appConfiguration,
             preferences: preferences,
             localURL: appConfiguration.urlForAppLog,
-            localMapper: logFormatter.localMapper
+            configure: { PartoutLoggingBackend.configure(url: $0, options: $1, privateData: $2) }
         )
-        pspLog(.core, .notice, "Partout \(PartoutRuntime.version)")
+        pspLog(.app, .notice, "Partout \(PartoutRuntime.version)")
 
         // MARK: Config (GitHub)
 
@@ -140,7 +139,7 @@ extension AppContext {
         let backupProfileRepository: ProfileRepository? = nil
 #else
         let codingPair = appConfiguration.makeKeychainAndNECoder(
-            ctx,
+            .global,
             bundleIdentifier: bundleIdentifier,
             coder: appImportExport,
             protection: { try protectionStore.load() }
@@ -178,7 +177,6 @@ extension AppContext {
             label: appConfiguration.makeKeychainTitle()
         )
         let tunnelStrategy = appConfiguration.makeNETunnelStrategy(
-            ctx,
             coder: codingPair.neCoder,
             source: mainProfileRepository.eventsPublisher,
             protection: { try protectionStore.load() }
@@ -213,7 +211,6 @@ extension AppContext {
             mirrorsRemoteRepository: false
         )
         let tunnel = PartoutTunnel(
-            ctx,
             strategy: tunnelStrategy,
             refreshInterval: Int(appConfiguration.constants.tunnel.refreshInterval * 1000.0),
             environmentFactory: { @Sendable in
@@ -222,9 +219,8 @@ extension AppContext {
         )
 
         let logging = TunnelObservable.Logging(
-            maxDebugLogLevel: appConfiguration.constants.log.options.maxDebugLogLevel,
-            sinceLast: appConfiguration.constants.log.sinceLast,
-            formatter: logFormatter
+            maxDebugLogLevel: appConfiguration.constants.log.options.maxLevel,
+            sinceLast: appConfiguration.constants.log.sinceLast
         )
         let tunnelObservable = TunnelObservable(
             tunnel: tunnel,
@@ -284,7 +280,7 @@ extension AppContext {
                 profileManager.enableRemoteImporting(isRemoteImportingEnabled)
 
                 let isCloudKitEnabled = AppCommandLine.contains(.uiTesting) || appConfiguration.isCloudKitEnabled
-                pspLog(.core, .info, "\tRefresh remote sync (eligible=\(isRemoteImportingEnabled), CloudKit=\(isCloudKitEnabled))...")
+                pspLog(.profiles, .info, "\tRefresh remote sync (eligible=\(isRemoteImportingEnabled), CloudKit=\(isCloudKitEnabled))...")
                 pspLog(.profiles, .info, "\tRefresh remote profiles repository (sync=\(isRemoteImportingEnabled))...")
 
                 let remoteProfileRepository = CommonData.cdProfileRepositoryV3(
@@ -303,7 +299,7 @@ extension AppContext {
                 }
             }
 
-            pspLog(.core, .info, "\tRefresh modules preferences repository...")
+            pspLog(.profiles, .info, "\tRefresh modules preferences repository...")
             preferencesManager.modulesRepositoryFactory = {
                 do {
                     return try CommonData.cdModulePreferencesRepositoryV3(
@@ -311,7 +307,7 @@ extension AppContext {
                         moduleId: $0
                     )
                 } catch {
-                    pspLog(.core, .error, "Unable to load preferences for module \($0): \(error)")
+                    pspLog(.profiles, .error, "Unable to load preferences for module \($0): \(error)")
                     throw error
                 }
             }

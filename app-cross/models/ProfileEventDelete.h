@@ -18,14 +18,14 @@
 #ifndef ProfileEventDelete_H_
 #define ProfileEventDelete_H_
 
+#include <partout/models/Helpers.h>
 #include <string>
 #include <vector>
-#include <partout/json.h>
 
 namespace Passepartout::Models
 {
 
-struct  ProfileEventDelete
+struct  ProfileEventDelete final
 {
 
     std::string type = "ProfileEventDelete";
@@ -51,8 +51,8 @@ struct  ProfileEventDelete
     /// </summary>
     bool Validate(std::stringstream& msg, const std::string& pathPrefix) const;
 
-    nlohmann::json ToJson() const;
-    static ProfileEventDelete FromJson(const nlohmann::json& j);
+    ::Partout::Json ToJson() const;
+    static ProfileEventDelete FromJson(const ::Partout::Json& j);
 };
 
  void to_json(nlohmann::json& j, const ProfileEventDelete& o);

@@ -27,7 +27,7 @@ extension ABI.Issue {
 
     static func withMetadata(_ metadata: Metadata) async -> ABI.Issue {
         let parameters = metadata.appConfiguration.constants.log
-        let appLog = pspLogCurrent(parameters)
+        let appLog = pspLogLiveFormatted(parameters)
             .joined(separator: "\n")
             .data(using: .utf8)
 
@@ -62,7 +62,7 @@ extension ABI.Issue {
             comment: metadata.comment,
             appLine: "\(Strings.Unlocalized.appName) \(metadata.appConfiguration.bundle.versionString) [\(metadata.appConfiguration.bundle.distributionTarget.rawValue)]",
             purchasedProducts: metadata.purchasedProducts,
-            attachments: attachments
+            attachments: pspLogsPrivateData ? [] : attachments
         )
     }
 }
