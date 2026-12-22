@@ -85,6 +85,7 @@ public final class NetworkProtectionCoordinator {
     private var enableRequested = false
     public private(set) var isDisablingPacketGuard = false
     public private(set) var packetGuardDisableFailed = false
+    public private(set) var tailscaleCheckFailed = false
     @ObservationIgnored private var pollDelay: Task<Void, Never>?
 
     public func requestPacketGuardActivation() {
@@ -92,6 +93,7 @@ public final class NetworkProtectionCoordinator {
               enforcement == .off || enforcement == .unavailable || enforcement == .failed else { return }
         registrationRequested = false
         enableRequested = true
+        tailscaleCheckFailed = false
         packetGuardDisableFailed = false
         pollDelay?.cancel()
     }
@@ -108,9 +110,15 @@ public final class NetworkProtectionCoordinator {
     }
 
     func finishPacketGuardDeactivation(succeeded: Bool) {
+        tailscaleCheckFailed = false
         isDisablingPacketGuard = false
         packetGuardDisableFailed = !succeeded
         observePacketGuard(succeeded ? .off : .failed)
+    }
+
+    func rejectUnsafeActivation() {
+        tailscaleCheckFailed = true
+        observePacketGuard(.off)
     }
 
     func waitForPacketGuardPoll() async {
@@ -134,6 +142,7 @@ public final class NetworkProtectionCoordinator {
         monitoringPacketGuard = true
         guard !isDisablingPacketGuard else { return }
         if state == .off { packetGuardDisableFailed = false }
+        if state == .armed || state == .lockdown { tailscaleCheckFailed = false }
         enforcement = state
     }
 

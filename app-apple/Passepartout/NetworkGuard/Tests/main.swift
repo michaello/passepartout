@@ -330,3 +330,103 @@ check(!innerTailnet(ipv4(destination: "1.1.1.1", source: "100.64.0.1")), "No exi
 check(innerTailnet(ipv6(destination: "fd7a:115c:a1e0::2", source: "fd7a:115c:a1e0::1")), "Tailnet IPv6")
 check(!innerTailnet(ipv6(destination: "2001:db8::2", source: "fd7a:115c:a1e0::1")), "No IPv6 exit bypass")
 print("Including Tailscale isolation: \(checks)")
+
+// Reproduce 4226: the data provider is running, but it receives no usable
+// tuples. A pre-existing relay and the exclusive peer socket must still work.
+flowStore.start(owner: flowOwner, generation: generation)
+let captured = TailscaleSocketSnapshot(tcp: [tlsKey], udpAddresses: [localIP], tailnetPresent: true)
+let sampledAt = ContinuousClock.now
+flowStore.update(owner: UUID(), sockets: captured, sampledAt: sampledAt)
+check(!allows(attributed, tlsFrame), "Old socket monitor must not publish")
+flowStore.update(owner: flowOwner, sockets: captured, sampledAt: sampledAt)
+check(allows(attributed, tlsFrame), "Existing relay connection")
+check(allows(attributed, udpFrame), "Exclusive UDP socket")
+check(allows(attributed, ipv4(proto: 6, destination: "192.0.2.2", source: "198.51.100.4",
+                              sourcePort: 443, destinationPort: 50000), outbound: false), "Return relay data")
+check(allows(attributed, ipv4(destination: "192.0.2.2", source: "198.51.100.7",
+                              sourcePort: 37429, destinationPort: 41641), outbound: false), "Return peer data")
+check(!allows(attributed, ipv4(sourcePort: 41641, destinationPort: 53)), "No DNS from a peer port")
+check(!allows(attributed, ipv4(proto: 6, sourcePort: 50001, destinationPort: 443)), "Other TLS connection")
+check(!allows(attributed, ipv4(source: "192.0.2.3", sourcePort: 41641, destinationPort: 37429)), "Wrong interface IP")
+check(!allows(attributed, ipv4(sourcePort: 41642, destinationPort: 37429)), "Other UDP app")
+check(!flowStore.allows(udpKey, generation: generation, now: sampledAt.advanced(by: .milliseconds(500))), "Expired")
+flowStore.revoke(owner: flowOwner, matching: udpKey)
+check(!allows(attributed, udpFrame), "Conflicting flow invalidates UDP ownership")
+flowStore.update(owner: flowOwner, sockets: nil, sampledAt: .now)
+check(!allows(attributed, tlsFrame), "Failed table read clears stale state")
+flowStore.stop(owner: flowOwner)
+
+// Darwin records use native endian lengths and network endian ports.
+func tableFixture() -> [UInt8] {
+    var b = [UInt8](repeating: 0, count: 24)
+    b[0] = 24
+    b[4] = 1
+    for (kind, size) in [(16, 104), (1, 104), (2, 32), (4, 32), (8, 136), (32, 204)] {
+        let i = b.count
+        b += [UInt8](repeating: 0, count: (size + 7) & ~7)
+        b[i] = UInt8(size)
+        b[i + 4] = UInt8(kind)
+    }
+    writeWord(&b, 24 + 16, 443)
+    writeWord(&b, 24 + 18, 50000)
+    b.replaceSubrange(84..<88, with: tlsKey.remote)
+    b.replaceSubrange(100..<104, with: tlsKey.local)
+    b[128 + 36] = 6
+    b[128 + 40] = 2
+    b[128 + 68] = 77
+    b += b.prefix(24)
+    return b
+}
+let fixture = tableFixture()
+let row = fixture.withUnsafeBytes { TailscaleSocketSnapshot.decode($0, tcp: true, owner: 77)?.first }
+check(row?.local == tlsKey.local && row?.remote == tlsKey.remote, "Decoded addresses")
+check(row?.localPort == 50000 && row?.remotePort == 443, "Decoded ports")
+check(fixture.withUnsafeBytes { TailscaleSocketSnapshot.decode($0, tcp: true, owner: 78)?.isEmpty == true }, "Wrong PID")
+for n in 0..<fixture.count {
+    check(fixture.prefix(n).withUnsafeBytes { TailscaleSocketSnapshot.decode($0, tcp: true)?.isEmpty != false },
+          "Truncated table cannot grant access")
+}
+for position in [0, 24, 28, 32, 128, 132, 232, 236, fixture.count - 24] {
+    var corrupt = fixture
+    corrupt[position] = 255
+    check(corrupt.withUnsafeBytes { TailscaleSocketSnapshot.decode($0, tcp: true)?.isEmpty != false }, "Unknown record")
+}
+print("Including kernel socket ownership: \(checks)")
+
+// Opt-in test uses local Tailscale ownership metadata only. No real packets
+// are transmitted. Evaluate the actual packet verdicts with the VPN absent.
+if CommandLine.arguments.contains("--live-sockets") {
+    guard let live = TailscaleSocketSnapshot.capture(), live.ready, live.tailnetPresent else {
+        print("Tailscale transport unavailable")
+        exit(2)
+    }
+    flowStore.start(owner: flowOwner, generation: generation)
+    flowStore.update(owner: flowOwner, sockets: live, sampledAt: .now)
+    var locked = trustedSettings
+    locked["lockdown"] = true
+    locked["endpointExceptions"] = [[String: Any]]()
+    let noVPN = NetworkGuardPolicy(configuration: locked)
+    for key in live.tcp {
+        func frame(_ local: Data, _ remote: Data, _ source: UInt16, _ destination: UInt16) -> [UInt8] {
+            if local.count == 4 {
+                return ipv4(proto: 6, destination: IPv4Address(remote)!.debugDescription,
+                            source: IPv4Address(local)!.debugDescription, sourcePort: Int(source), destinationPort: Int(destination))
+            }
+            return ipv6(proto: 6, destination: IPv6Address(remote)!.debugDescription,
+                        source: IPv6Address(local)!.debugDescription,
+                        body: transport(proto: 6, source: Int(source), destination: Int(destination)))
+        }
+        check(allows(noVPN, frame(key.local, key.remote, key.localPort, key.remotePort)), "Live relay")
+        check(allows(noVPN, frame(key.remote, key.local, key.remotePort, key.localPort), outbound: false), "Live reply")
+        check(!allows(noVPN, frame(key.local, key.remote, 1, key.remotePort)), "Unrelated connection")
+    }
+    for ip in live.udpAddresses where ip.count == 4 {
+        check(allows(noVPN, ipv4(source: IPv4Address(ip)!.debugDescription, sourcePort: 41641, destinationPort: 37429)), "Peer")
+        check(!allows(noVPN, ipv4(source: IPv4Address(ip)!.debugDescription, sourcePort: 41642, destinationPort: 37429)), "Wrong port")
+    }
+    check(!allows(noVPN, direct), "Direct DNS during lockdown")
+    check(!allows(noVPN, packet), "Unconfigured endpoint during lockdown")
+    check(!allows(noVPN, tlsFrame), "Direct web during lockdown")
+    print("Sandboxed transport checks passed, relay sockets=\(live.tcp.count), local UDP addresses=\(live.udpAddresses.count)")
+    flowStore.stop(owner: flowOwner)
+}

@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0
+
+#if os(macOS)
+import Foundation
+@preconcurrency import Security
+
+// The packet filter sees a TCP SYN before the socket callback necessarily has
+// the local address and port. Established sockets can precede the filter too.
+// Use the kernel's current ownership records, independent of callback ordering.
+struct TailscaleSocketSnapshot: Sendable {
+    var tcp = Set<Key>()
+    var udpAddresses = Set<Data>()
+    var tailnetPresent = false
+    var ready: Bool { !tcp.isEmpty && !udpAddresses.isEmpty }
+
+    func allows(_ key: Key) -> Bool {
+        if key.proto == 6 { return tcp.contains(key) }
+        return key.proto == 17 && key.localPort == 41641 && key.remotePort >= 1024
+            && udpAddresses.contains(key.local)
+    }
+
+    static func capture() -> Self? {
+        guard let links = interfaces(),
+              let udp = readTable(tcp: false) else { return nil }
+        var result = Self(tailnetPresent: links.tailnet)
+        let bindings = udp.filter { $0.localPort == 41641 }
+        // Tailscale uses exclusive IPv4 and IPv6 wildcard UDP sockets on
+        // these Macs. A sharing option, ambiguous owner or other binding
+        // on this port invalidates the port exception.
+        guard let pid = bindings.first?.pid, pid > 0,
+              bindings.allSatisfy({ $0.pid == pid && $0.exclusiveWildcard }),
+              Set(bindings.map { $0.local.count }).count == bindings.count,
+              verified(pid: pid) else { return result }
+        guard let tcp = readTable(tcp: true, owner: pid) else { return nil }
+        result.udpAddresses = links.local.filter { address in
+            bindings.contains { $0.local.count == address.count }
+        }
+        for socket in tcp where socket.pid == pid {
+            if let key = Key(local: socket.local, localPort: socket.localPort,
+                             remote: socket.remote, remotePort: socket.remotePort, proto: 6) {
+                result.tcp.insert(key)
+            }
+        }
+        return result
+    }
+
+    static func preflight() -> Bool {
+        guard let links = interfaces() else { return false }
+        if !links.tailnet { return true }
+        return capture()?.ready == true
+    }
+
+    struct Socket: Sendable {
+        let pid: Int32
+        let local: Data
+        let localPort: UInt16
+        let remote: Data
+        let remotePort: UInt16
+        let options: UInt32
+
+        var exclusiveWildcard: Bool {
+            options & UInt32(SO_REUSEADDR | SO_REUSEPORT) == 0 && remotePort == 0 &&
+                !local.contains(where: { $0 != 0 }) && !remote.contains(where: { $0 != 0 })
+        }
+    }
+
+    // Darwin's pcblist_n is a version-specific XNU interface. Only decode the
+    // checked 64-bit layouts. Unknown, truncated and inconsistent tables
+    // confer no permission. Never retain unrelated socket addresses.
+    private static func readTable(tcp: Bool, owner: Int32? = nil) -> [Socket]? {
+        let name = tcp ? "net.inet.tcp.pcblist_n" : "net.inet.udp.pcblist_n"
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0, size <= 16_777_216 else { return nil }
+        size += 16_384
+        var data = Data(count: size)
+        guard data.withUnsafeMutableBytes({ bytes in
+            sysctlbyname(name, bytes.baseAddress, &size, nil, 0)
+        }) == 0, size <= data.count else { return nil }
+        return data.withUnsafeBytes { decode(UnsafeRawBufferPointer(rebasing: $0[..<size]), tcp: tcp, owner: owner) }
+    }
+
+    static func decode(_ bytes: UnsafeRawBufferPointer, tcp: Bool, owner pid: Int32? = nil) -> [Socket]? {
+        func value(_ offset: Int) -> UInt32 { bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+        func port(_ offset: Int) -> UInt16 { UInt16(bytes[offset]) << 8 | UInt16(bytes[offset + 1]) }
+        let header = 24
+        guard bytes.count >= header, value(0) == header else { return nil }
+        if bytes.count == header { return value(4) == 0 ? [] : nil }
+        var offset = header
+        var rows = [Socket]()
+        let end = bytes.count - header
+        guard end >= header, value(end) == header else { return nil }
+        while offset < end {
+            let address = offset
+            // Each xinpcb_n must be followed by its own xsocket_n.
+            guard end - offset >= 208, value(address) == 104, value(address + 4) == 16 else { return nil }
+            let socket = address + 104
+            guard value(socket) == 104, value(socket + 4) == 1,
+                  value(address + 8) == value(socket + 28),
+                  value(address + 12) == value(socket + 32) else { return nil }
+            offset += 208
+            for kind: UInt32 in (tcp ? [2, 4, 8, 32] : [2, 4, 8]) {
+                guard end - offset >= 8, value(offset + 4) == kind else { return nil }
+                let count = Int(value(offset))
+                guard count >= 8, count <= end - offset else { return nil }
+                offset += (count + 7) & ~7
+            }
+            let localPort = port(address + 18), remotePort = port(address + 16)
+            guard tcp ? (remotePort == 443 || remotePort == 80) : localPort == 41641 else { continue }
+            let owner = Int32(bitPattern: value(socket + 68))
+            if tcp, let pid, owner != pid { continue }
+            let family = value(socket + 40)
+            guard value(socket + 36) == (tcp ? IPPROTO_TCP : IPPROTO_UDP),
+                  family == AF_INET || family == AF_INET6 else {
+                // An unknown TCP record cannot authorize a tuple. For UDP it
+                // could share the wildcard port, so reject the entire set.
+                if tcp { continue }
+                return nil
+            }
+            let length = family == AF_INET ? 4 : 16
+            let delegated = Int32(bitPattern: value(socket + 72))
+            rows.append(Socket(pid: delegated == 0 || delegated == owner ? owner : -1,
+                               local: Data(bytes[(address + 80 - length)..<(address + 80)]),
+                               localPort: localPort,
+                               remote: Data(bytes[(address + 64 - length)..<(address + 64)]),
+                               remotePort: remotePort, options: value(socket + 20)))
+        }
+        return offset == end ? rows : nil
+    }
+
+    private static func interfaces() -> (local: Set<Data>, tailnet: Bool)? {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return nil }
+        defer { freeifaddrs(head) }
+        var local = Set<Data>()
+        var tailnet = false
+        for entry in sequence(first: head, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(bitPattern: entry.pointee.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let sa = entry.pointee.ifa_addr else { continue }
+            let address: Data
+            switch Int32(sa.pointee.sa_family) {
+            case AF_INET:
+                var ip = UnsafeRawPointer(sa).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
+                address = Data(bytes: &ip, count: 4)
+            case AF_INET6:
+                var ip = UnsafeRawPointer(sa).assumingMemoryBound(to: sockaddr_in6.self).pointee.sin6_addr
+                address = Data(bytes: &ip, count: 16)
+            default: continue
+            }
+            if String(cString: entry.pointee.ifa_name).hasPrefix("utun") {
+                if address.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) { tailnet = true }
+            } else if flags & IFF_POINTOPOINT == 0 {
+                local.insert(address)
+            }
+        }
+        return (local, tailnet)
+    }
+
+    private static func verified(pid: Int32) -> Bool {
+        matches([kSecGuestAttributePid as String: pid] as CFDictionary)
+    }
+
+    static func verified(token: Data?) -> Bool {
+        guard let token, token.count == MemoryLayout<audit_token_t>.size else { return false }
+        return matches([kSecGuestAttributeAudit as String: token] as CFDictionary)
+    }
+
+    private static func matches(_ attributes: CFDictionary) -> Bool {
+        var code: SecCode?
+        guard let requirement, SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess,
+              let code else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    // Match the signed network extensions of both the Mac App Store and
+    // standalone distributions. Neither an app name nor a port proves identity.
+    static let requirementText = """
+    anchor apple generic and
+    ((identifier "io.tailscale.ipn.macos.network-extension" and
+      certificate leaf[field.1.2.840.113635.100.6.1.9] exists) or
+     (identifier "io.tailscale.ipn.macsys.network-extension" and
+      certificate 1[field.1.2.840.113635.100.6.2.6] exists and
+      certificate leaf[field.1.2.840.113635.100.6.1.13] exists and
+      certificate leaf[subject.OU] = "W5364U7YZB"))
+    """
+    private static let requirement: SecRequirement? = {
+        var value: SecRequirement?
+        guard SecRequirementCreateWithString(requirementText as CFString, [], &value) == errSecSuccess else { return nil }
+        return value
+    }()
+
+    struct Key: Hashable, Sendable {
+        let local: Data
+        let localPort: UInt16
+        let remote: Data
+        let remotePort: UInt16
+        let proto: UInt8
+
+        init?(local: Data, localPort: UInt16, remote: Data, remotePort: UInt16, proto: UInt8) {
+            guard [4, 16].contains(local.count), local.count == remote.count,
+                  local.contains(where: { $0 != 0 }), remote.contains(where: { $0 != 0 }),
+                  localPort != 0, remotePort != 0,
+                  (proto == 6 && [80, 443].contains(remotePort)) ||
+                  (proto == 17 && (localPort == 41641 || remotePort == 3478)) else { return nil }
+            self.local = local
+            self.localPort = localPort
+            self.remote = remote
+            self.remotePort = remotePort
+            self.proto = proto
+        }
+    }
+}
+#endif

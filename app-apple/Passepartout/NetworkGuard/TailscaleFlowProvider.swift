@@ -3,7 +3,6 @@
 import Foundation
 import Network
 import NetworkExtension
-@preconcurrency import Security
 import os
 
 // Both filter providers run in NetworkGuard. The socket provider supplies
@@ -12,6 +11,8 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     private let owner = UUID()
     private let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
     private let registry = TailscaleFlows.shared
+    private let sampling = DispatchQueue(label: "NetworkGuard.TailscaleSockets", qos: .utility)
+    private var socketTimer: DispatchSourceTimer?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Passepartout", category: "Tailscale")
 
     override func startFilter(completionHandler: @escaping @Sendable (Error?) -> Void) {
@@ -21,15 +22,33 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
             return
         }
         registry.start(owner: owner, generation: generation)
+        // Seed existing DERP connections before returning from startup. Poll
+        // off the packet path so no network stack locks are held during lookup.
+        socketTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: sampling)
+        let refresh: @Sendable () -> Void = { [registry, owner] in
+            let sampled = ContinuousClock.now
+            registry.update(owner: owner, sockets: TailscaleSocketSnapshot.capture(), sampledAt: sampled)
+        }
+        refresh()
+        timer.setEventHandler(handler: refresh)
+        timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200), leeway: .milliseconds(20))
+        socketTimer = timer
+        timer.resume()
         let settings = NEFilterSettings(rules: [], defaultAction: .filterData)
         apply(settings) { [registry, owner, logger, diagnostics] error in
-            if error != nil { registry.stop(owner: owner) }
+            if error != nil {
+                timer.cancel()
+                registry.stop(owner: owner)
+            }
             if diagnostics { logger.notice("GuardDiagnostics socket attribution ready=\(error == nil)") }
             completionHandler(error)
         }
     }
 
     override func stopFilter(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        socketTimer?.cancel()
+        socketTimer = nil
         registry.stop(owner: owner)
         completionHandler()
     }
@@ -38,7 +57,7 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
         guard let socket = flow as? NEFilterSocketFlow,
               socket.socketProtocol == IPPROTO_TCP || socket.socketProtocol == IPPROTO_UDP else { return .allow() }
         let key = Self.key(socket)
-        let trusted = flow.direction == .outbound && Self.isTailscale(flow.sourceProcessAuditToken)
+        let trusted = flow.direction == .outbound && TailscaleSocketSnapshot.verified(token: flow.sourceProcessAuditToken)
         if diagnostics && (trusted || key != nil) {
             logger.notice("GuardDiagnostics socket proto=\(socket.socketProtocol) auditToken=\(flow.sourceProcessAuditToken != nil) tailscale=\(trusted) tuple=\(key != nil)")
         }
@@ -46,11 +65,13 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
             if let key { registry.revoke(owner: owner, matching: key) }
             return .allow()
         }
-        // Some socket endpoints are assigned after the initial callback.
-        // Recheck on the first write, without interpreting or logging data.
+        // Waiting for a TCP write cannot authorize the initial SYN. The
+        // kernel snapshot includes sockets while a handshake is in progress.
         let verdict: NEFilterNewFlowVerdict
         if let key {
             registry.record(owner: owner, id: flow.identifier, key: key)
+            verdict = .allow()
+        } else if socket.socketProtocol == IPPROTO_TCP {
             verdict = .allow()
         } else {
             verdict = .filterDataVerdict(withFilterInbound: false, peekInboundBytes: 0,
@@ -64,7 +85,7 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     override func handleOutboundData(from flow: NEFilterFlow, readBytesStartOffset offset: Int,
                                      readBytes: Data) -> NEFilterDataVerdict {
         if let socket = flow as? NEFilterSocketFlow, let key = Self.key(socket),
-           Self.isTailscale(flow.sourceProcessAuditToken) {
+           TailscaleSocketSnapshot.verified(token: flow.sourceProcessAuditToken) {
             registry.record(owner: owner, id: flow.identifier, key: key)
         }
         if diagnostics { logger.notice("GuardDiagnostics socket first write, endpoint rechecked") }
@@ -96,32 +117,9 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
         switch host {
         case .ipv4(let v4): return v4.rawValue
         case .ipv6(let v6): return v6.asIPv4?.rawValue ?? v6.rawValue
-        default: return nil
+        case .name(let literal, _):
+            return IPv4Address(literal)?.rawValue ?? IPv6Address(literal)?.rawValue
+        @unknown default: return nil
         }
-    }
-
-    // Match the signed network extensions of both the Mac App Store and
-    // standalone distributions. Neither an app name nor a port proves identity.
-    static let requirementText = """
-    anchor apple generic and
-    ((identifier "io.tailscale.ipn.macos.network-extension" and
-      certificate leaf[field.1.2.840.113635.100.6.1.9] exists) or
-     (identifier "io.tailscale.ipn.macsys.network-extension" and
-      certificate 1[field.1.2.840.113635.100.6.2.6] exists and
-      certificate leaf[field.1.2.840.113635.100.6.1.13] exists and
-      certificate leaf[subject.OU] = "W5364U7YZB"))
-    """
-    private static let requirement: SecRequirement? = {
-        var value: SecRequirement?
-        guard SecRequirementCreateWithString(requirementText as CFString, [], &value) == errSecSuccess else { return nil }
-        return value
-    }()
-
-    static func isTailscale(_ token: Data?) -> Bool {
-        guard let token, token.count == MemoryLayout<audit_token_t>.size, let requirement else { return false }
-        var code: SecCode?
-        let attributes = [kSecGuestAttributeAudit as String: token] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code else { return false }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 }

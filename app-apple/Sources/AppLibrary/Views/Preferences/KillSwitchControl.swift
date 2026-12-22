@@ -33,6 +33,9 @@ public struct KillSwitchControl: View {
                 Button("Register Network Extension") { coordinator.requestExtensionRegistration() }
             }
         }
+        if coordinator.tailscaleCheckFailed {
+            Text("Kill switch is off. Couldn’t verify Tailscale connections. Retry when Tailscale is connected.")
+        }
         if coordinator.packetGuardDisableFailed {
             Text("Couldn’t confirm that the kill switch is off. Try again.")
         }

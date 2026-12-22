@@ -272,33 +272,13 @@ struct NetworkGuardPolicy {
     }
 }
 
-/// The packet API lacks a process identity. Link a packet to a live socket
-/// verdict by the exact local/remote address, port and transport. Never open
-/// UDP 41641 or TCP 443 globally.
+/// The packet API lacks process identity. Combine authenticated flow callbacks
+/// with short-lived, independently checked kernel socket ownership.
 final class TailscaleFlows: @unchecked Sendable {
     static let shared = TailscaleFlows()
     typealias Instant = ContinuousClock.Instant
 
-    struct Key: Hashable {
-        let local: Data
-        let localPort: UInt16
-        let remote: Data
-        let remotePort: UInt16
-        let proto: UInt8
-
-        init?(local: Data, localPort: UInt16, remote: Data, remotePort: UInt16, proto: UInt8) {
-            guard [4, 16].contains(local.count), local.count == remote.count,
-                  local.contains(where: { $0 != 0 }), remote.contains(where: { $0 != 0 }),
-                  localPort != 0, remotePort != 0,
-                  (proto == 6 && [80, 443].contains(remotePort)) ||
-                  (proto == 17 && (localPort == 41641 || remotePort == 3478)) else { return nil }
-            self.local = local
-            self.localPort = localPort
-            self.remote = remote
-            self.remotePort = remotePort
-            self.proto = proto
-        }
-    }
+    typealias Key = TailscaleSocketSnapshot.Key
 
     private let lock = NSLock()
     private var active: (owner: UUID, generation: String)?
@@ -306,12 +286,26 @@ final class TailscaleFlows: @unchecked Sendable {
     private var matchedTCP: UInt64 = 0
     private var matchedUDP: UInt64 = 0
     private var matchedOverlay: UInt64 = 0
+    private var sockets: (state: TailscaleSocketSnapshot, until: Instant)?
+
+    func update(owner: UUID, sockets snapshot: TailscaleSocketSnapshot?, sampledAt: Instant) {
+        lock.withLock {
+            guard active?.owner == owner else { return }
+            sockets = snapshot.map { ($0, sampledAt.advanced(by: .milliseconds(500))) }
+        }
+    }
+
+    private func currentSockets(at now: Instant) -> TailscaleSocketSnapshot? {
+        guard let sockets, sockets.until > now else { return nil }
+        return sockets.state
+    }
 
     func summary() -> String {
         lock.withLock {
             let now = Instant.now
             let live = permits.values.filter { $0.until > now }.count
-            return "socketProvider=\(active != nil) activeFlows=\(live) tailscaleTCP=\(matchedTCP) tailscaleUDP=\(matchedUDP) tailnet=\(matchedOverlay)"
+            let snapshot = currentSockets(at: now)
+            return "socketProvider=\(active != nil) activeFlows=\(live) kernelTCP=\(snapshot?.tcp.count ?? -1) kernelUDP=\(snapshot?.udpAddresses.count ?? -1) tailscaleTCP=\(matchedTCP) tailscaleUDP=\(matchedUDP) tailnet=\(matchedOverlay)"
         }
     }
     private var permits: [Key: (id: UUID, until: Instant)] = [:]
@@ -325,6 +319,7 @@ final class TailscaleFlows: @unchecked Sendable {
     }
 
     private func clear() {
+        sockets = nil
         flows.removeAll()
         permits.removeAll()
         overlay = nil
@@ -378,15 +373,20 @@ final class TailscaleFlows: @unchecked Sendable {
 
     func revoke(owner: UUID, matching key: Key) {
         lock.withLock {
-            guard active?.owner == owner, let grant = permits.removeValue(forKey: key) else { return }
+            guard active?.owner == owner else { return }
+            if sockets?.state.allows(key) == true {
+                if key.proto == 6 { sockets?.state.tcp.remove(key) }
+                else { sockets?.state.udpAddresses.removeAll() }
+            }
+            guard let grant = permits.removeValue(forKey: key) else { return }
             flows.removeValue(forKey: grant.id)
         }
     }
 
     func allows(_ key: Key, generation: String, now: Instant = .now) -> Bool {
         lock.withLock {
-            guard active?.generation == generation, let grant = permits[key] else { return false }
-            guard grant.until > now else { return false }
+            guard active?.generation == generation,
+                  (permits[key]?.until ?? now) > now || currentSockets(at: now)?.allows(key) == true else { return false }
             if key.proto == 6 { matchedTCP &+= 1 } else { matchedUDP &+= 1 }
             return true
         }
@@ -400,6 +400,7 @@ final class TailscaleFlows: @unchecked Sendable {
         let now = Instant.now
         return lock.withLock {
             guard active?.generation == generation,
+                  currentSockets(at: now)?.udpAddresses.isEmpty == false ||
                   permits.values.contains(where: { $0.until > now }) else { return false }
             if overlay?.name != name || overlay?.index != index || (overlay?.until ?? now) <= now {
                 let addresses = Self.overlayAddresses(name: name, index: index)

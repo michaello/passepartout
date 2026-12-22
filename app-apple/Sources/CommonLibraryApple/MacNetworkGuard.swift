@@ -29,6 +29,7 @@ public final class MacNetworkGuard {
     private let version: String
     private let build: Int
     private let manager: any PacketGuardPreferences
+    private let checkTailscale: @Sendable () -> Bool
     private var awaitingApprovalUntil: ContinuousClock.Instant?
     private var extensionReady = false
     private var pendingApproval: SystemExtensionManager?
@@ -52,8 +53,10 @@ public final class MacNetworkGuard {
     }
 
     init(app: String, group: String, identifier: String, version: String, build: Int,
-         manager: any PacketGuardPreferences) {
+         manager: any PacketGuardPreferences,
+         checkTailscale: @escaping @Sendable () -> Bool = { TailscaleSocketSnapshot.preflight() }) {
         self.manager = manager
+        self.checkTailscale = checkTailscale
         self.app = app
         self.group = group
         self.identifier = identifier
@@ -127,12 +130,19 @@ public final class MacNetworkGuard {
                 return
             }
             guard !coordinator.isDisablingPacketGuard else { return }
+            // Only before enabling a previously inactive filter. Never switch
+            // off an active rule if a socket or signature check later fails.
+            if requested, !manager.isEnabled, !checkTailscale() {
+                coordinator.rejectUnsafeActivation()
+                return
+            }
             if !manager.isEnabled, !requested, awaitingApprovalUntil.map({ $0 > .now }) != true {
                 awaitingApprovalUntil = nil
                 coordinator.observePacketGuard(.off)
                 return
             }
             let verified = try await reconcile(selectedProfile, coordinator: coordinator, requested: requested)
+            if coordinator.tailscaleCheckFailed, !manager.isEnabled { return }
             let lockdown = manager.providerConfiguration?.vendorConfiguration?["lockdown"] as? Bool == true
             coordinator.observePacketGuard(verified ? (lockdown ? .lockdown : .armed) : .unavailable)
         } catch {
@@ -212,6 +222,12 @@ public final class MacNetworkGuard {
             // Do not repeat a declined system prompt on every monitor tick.
             let key = profile?.id.uuidString ?? "lockdown"
             guard !coordinator.isDisablingPacketGuard, authorized || failedSave != key else { return false }
+            // Extension approval can take minutes. Verify again immediately
+            // before the first save, since the underlying network can change.
+            if !manager.isEnabled, !checkTailscale() {
+                coordinator.rejectUnsafeActivation()
+                return false
+            }
             failedSave = key
             coordinator.observePacketGuard(.installing)
             manager.providerConfiguration = desired
