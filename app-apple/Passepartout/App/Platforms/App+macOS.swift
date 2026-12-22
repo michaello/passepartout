@@ -11,7 +11,7 @@ import SwiftUI
 extension AppDelegate: NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         configure(with: AppLibraryMain())
-        MenuProtectionBanner.shared.observe(context.tunnelObservable.networkProtection)
+        MenuProtectionBanner.shared.observe(context.tunnelObservable.networkProtection, settings: macSettings)
         context.onApplicationActive()
         if #available(macOS 27, *), !AppCommandLine.contains(.uiTesting),
            let guardDriver = MacNetworkGuard(),

@@ -31,6 +31,39 @@ struct MenuProtectionNoticeTests {
     }
 
     @Test
+    func bannerPreferencePersistsIndependentlyOfEnforcement() throws {
+        let suite = "test.banner.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = MacSettings(defaults: defaults)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let coordinator = NetworkProtectionCoordinator(store: LocalNetworkProtectionPolicyStore(url: url))
+        var banner = MenuProtectionBannerState()
+        func update() -> MenuProtectionBannerState.Change {
+            banner.update(coordinator, enabled: settings.showsKillSwitchBanner)
+        }
+        #expect(settings.showsKillSwitchBanner)
+        coordinator.observePacketGuard(.armed)
+        #expect(update() == .show(.blocked))
+        settings.showsKillSwitchBanner = false
+        #expect(update() == .dismiss)
+        #expect(!MacSettings(defaults: defaults).showsKillSwitchBanner)
+        #expect(coordinator.enforcement == .armed)
+        #expect(!coordinator.isDisablingPacketGuard)
+        #expect(MenuProtectionNotice(coordinator) == .blocked)
+        coordinator.updateTunnel(.connected)
+        #expect(update() == .unchanged)
+        coordinator.updateTunnel(.disconnected)
+        #expect(update() == .unchanged)
+        coordinator.observePacketGuard(.lockdown)
+        #expect(update() == .unchanged)
+        settings.showsKillSwitchBanner = true
+        #expect(MacSettings(defaults: defaults).showsKillSwitchBanner)
+        #expect(update() == .show(.lockdown))
+        #expect(update() == .unchanged)
+    }
+
+    @Test
     func intentionalOffDismissesAndRearmsTheBubble() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let coordinator = NetworkProtectionCoordinator(store: LocalNetworkProtectionPolicyStore(url: url))

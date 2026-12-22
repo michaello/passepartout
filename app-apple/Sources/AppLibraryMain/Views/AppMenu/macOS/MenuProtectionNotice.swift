@@ -59,7 +59,13 @@ struct MenuProtectionBannerState {
     private var current: MenuProtectionNotice?
     private var announcedBlock = false
 
-    mutating func update(_ coordinator: NetworkProtectionCoordinator) -> Change {
+    mutating func update(_ coordinator: NetworkProtectionCoordinator, enabled: Bool = true) -> Change {
+        guard enabled else {
+            announcedBlock = false
+            guard current != nil else { return .unchanged }
+            current = nil
+            return .dismiss
+        }
         if coordinator.status == .vpnConnected || coordinator.enforcement == .off { announcedBlock = false }
         let notice = MenuProtectionNotice(coordinator)
         guard notice != current else { return .unchanged }
@@ -81,13 +87,13 @@ public final class MenuProtectionBanner {
 
     private init() {}
 
-    public func observe(_ coordinator: NetworkProtectionCoordinator?) {
+    public func observe(_ coordinator: NetworkProtectionCoordinator?, settings: MacSettings) {
         guard let coordinator else { return }
         let change = withObservationTracking {
-            state.update(coordinator)
+            state.update(coordinator, enabled: settings.showsKillSwitchBanner)
         } onChange: { [weak self, weak coordinator] in
             Task { @MainActor in
-                self?.observe(coordinator)
+                self?.observe(coordinator, settings: settings)
             }
         }
         guard change != .unchanged else { return }

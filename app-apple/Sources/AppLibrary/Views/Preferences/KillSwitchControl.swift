@@ -8,6 +8,9 @@ import SwiftUI
 /// Shared by Preferences and MenuBarExtra. Keep an explicit off action
 /// available even when NetworkGuard cannot answer the verification probe.
 public struct KillSwitchControl: View {
+    @Environment(MacSettings.self)
+    private var settings
+
     private let coordinator: NetworkProtectionCoordinator
 
     public init(_ coordinator: NetworkProtectionCoordinator) {
@@ -39,6 +42,7 @@ public struct KillSwitchControl: View {
                 Button("Turn Off Kill Switch…", action: confirmDisable)
             }
         }
+        Toggle("Show Kill Switch Banner", isOn: settings.binding(\.showsKillSwitchBanner))
     }
 
     private func confirmDisable() {
