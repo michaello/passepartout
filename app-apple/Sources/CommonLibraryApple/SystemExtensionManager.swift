@@ -17,6 +17,10 @@ public final class SystemExtensionManager: NSObject, ExtensionInstaller, @unchec
 
     private var isPending: Bool
 
+#if os(macOS)
+    private var activationRequest: OSSystemExtensionRequest?
+#endif
+
     private var pendingContinuation: CheckedContinuation<ExtensionInstallerResult, Error>?
 
     public init(identifier: String, version: String, build: Int) {
@@ -85,6 +89,7 @@ extension SystemExtensionManager {
             forExtensionWithIdentifier: identifier,
             queue: .main
         )
+        activationRequest = request
         request.delegate = self
 
         let result = try await withCheckedThrowingContinuation { continuation in
@@ -126,7 +131,9 @@ extension SystemExtensionManager: OSSystemExtensionRequestDelegate {
     }
 
     public func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
-        reportResult(.success)
+        guard request === activationRequest else { return }
+        activationRequest = nil
+        reportResult(result == .completed ? .success : .requiresRestart)
     }
 
     public func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
@@ -138,27 +145,27 @@ extension SystemExtensionManager: OSSystemExtensionRequestDelegate {
     }
 
     public func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        if request === activationRequest { activationRequest = nil }
         reportError(error)
     }
 }
 
 private extension SystemExtensionManager {
     func reportResult(_ result: ExtensionInstallerResult) {
-        guard let continuation = pendingContinuation else {
-            return
-        }
-        self.result = result
-        continuation.resume(returning: result)
+        queue.sync { self.result = result }
+        let continuation = pendingContinuation
         pendingContinuation = nil
+        continuation?.resume(returning: result)
     }
 
     func reportError(_ error: Error) {
-        guard let continuation = pendingContinuation else {
-            return
-        }
-        result = .unknown
-        continuation.resume(throwing: error)
+        queue.sync { result = .unknown }
+        let continuation = pendingContinuation
         pendingContinuation = nil
+        if continuation == nil {
+            NSLog("Extension approval failed (%@ %ld)", (error as NSError).domain, (error as NSError).code)
+        }
+        continuation?.resume(throwing: error)
     }
 }
 

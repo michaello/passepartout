@@ -52,6 +52,7 @@ struct NetworkGuardPolicy {
     let endpoints: [Endpoint]
 
     private let expiresAt: Date
+    private var tailscaleGeneration: String?
 
     static let blockAll = NetworkGuardPolicy(endpoints: [])
 
@@ -63,7 +64,8 @@ struct NetworkGuardPolicy {
               let expiresAt = configuration["expiresAt"] as? Double,
               expiresAt.isFinite, expiresAt > now.timeIntervalSince1970,
               let entries = configuration["endpointExceptions"] as? [[String: Any]],
-              !entries.isEmpty, entries.count <= 32 else {
+              !entries.isEmpty || configuration["lockdown"] as? Bool == true,
+              entries.count <= 32 else {
             endpoints = []
             self.expiresAt = .distantPast
             return
@@ -82,6 +84,10 @@ struct NetworkGuardPolicy {
             }
             decoded.append(endpoint)
         }
+        if configuration["tailscale"] as? Bool == true,
+           let generation = configuration["generation"] as? String, !generation.isEmpty {
+            tailscaleGeneration = generation
+        }
         endpoints = decoded
         self.expiresAt = Date(timeIntervalSince1970: expiresAt)
     }
@@ -94,12 +100,16 @@ struct NetworkGuardPolicy {
     func allows(_ frame: UnsafeRawBufferPointer, outbound: Bool, name: String,
                 index: UInt32, binding: TunnelBinding) -> Bool {
         if name.hasPrefix("utun") {
-            return !endpoints.isEmpty && Date() < expiresAt && binding.matches(name: name, index: index)
+            guard Date() < expiresAt else { return false }
+            if !endpoints.isEmpty && binding.matches(name: name, index: index) { return true }
+            guard let generation = tailscaleGeneration else { return false }
+            return TailscaleFlows.shared.allowsOverlay(frame, outbound: outbound, name: name,
+                                                       index: index, generation: generation)
         }
         return allows(frame, outbound: outbound)
     }
 
-    /// Physical interfaces only permit link maintenance and the configured VPN transports.
+    /// Only link maintenance, the configured VPN and attributed Tailscale flows may pass.
     func allows(_ frame: UnsafeRawBufferPointer, outbound: Bool) -> Bool {
         guard frame.count >= 14 else { return false }
         var type = word(frame, 12)
@@ -142,8 +152,8 @@ struct NetworkGuardPolicy {
                 && Array(bytes[16..<20]) == [255, 255, 255, 255] { return true }
             if !outbound && sourcePort == 67 && destinationPort == 68 { return true }
         }
-        let address = Data(bytes[(outbound ? 16 : 12)..<(outbound ? 20 : 16)])
-        return matches(address, protocolNumber: proto, port: word(transport, outbound ? 2 : 0))
+        return permitsTransport(bytes, addresses: 12..<20, transport: transport,
+                                proto: proto, outbound: outbound)
     }
 
     private func allowsIPv6(_ bytes: UnsafeRawBufferPointer, outbound: Bool) -> Bool {
@@ -171,8 +181,23 @@ struct NetworkGuardPolicy {
                isLinkLocal(source), isLinkLocal(destination),
                [2, 7, 10].contains(transport[8]) { return true }
         }
-        let address = Data(bytes[(outbound ? 24 : 8)..<(outbound ? 40 : 24)])
-        return matches(address, protocolNumber: proto, port: word(transport, outbound ? 2 : 0))
+        return permitsTransport(bytes, addresses: 8..<40, transport: transport,
+                                proto: proto, outbound: outbound)
+    }
+
+    private func permitsTransport(_ packet: UnsafeRawBufferPointer, addresses: Range<Int>,
+                                  transport: UnsafeRawBufferPointer, proto: UInt8, outbound: Bool) -> Bool {
+        let mid = addresses.lowerBound + addresses.count / 2
+        let source = addresses.lowerBound..<mid
+        let destination = mid..<addresses.upperBound
+        let remote = Data(packet[outbound ? destination : source])
+        let port = word(transport, outbound ? 2 : 0)
+        if matches(remote, protocolNumber: proto, port: port) { return true }
+        guard let generation = tailscaleGeneration, Date() < expiresAt,
+              let key = TailscaleFlows.Key(local: Data(packet[outbound ? source : destination]),
+                                           localPort: word(transport, outbound ? 0 : 2),
+                                           remote: remote, remotePort: port, proto: proto) else { return false }
+        return TailscaleFlows.shared.allows(key, generation: generation)
     }
 
     private func allowsNeighborDiscovery(_ packet: UnsafeRawBufferPointer, message: UnsafeRawBufferPointer) -> Bool {
@@ -244,5 +269,192 @@ struct NetworkGuardPolicy {
 
     private func word(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> UInt16 {
         UInt16(bytes[offset]) << 8 | UInt16(bytes[offset + 1])
+    }
+}
+
+/// The packet API lacks a process identity. Link a packet to a live socket
+/// verdict by the exact local/remote address, port and transport. Never open
+/// UDP 41641 or TCP 443 globally.
+final class TailscaleFlows: @unchecked Sendable {
+    static let shared = TailscaleFlows()
+    typealias Instant = ContinuousClock.Instant
+
+    struct Key: Hashable {
+        let local: Data
+        let localPort: UInt16
+        let remote: Data
+        let remotePort: UInt16
+        let proto: UInt8
+
+        init?(local: Data, localPort: UInt16, remote: Data, remotePort: UInt16, proto: UInt8) {
+            guard [4, 16].contains(local.count), local.count == remote.count,
+                  local.contains(where: { $0 != 0 }), remote.contains(where: { $0 != 0 }),
+                  localPort != 0, remotePort != 0,
+                  (proto == 6 && [80, 443].contains(remotePort)) ||
+                  (proto == 17 && (localPort == 41641 || remotePort == 3478)) else { return nil }
+            self.local = local
+            self.localPort = localPort
+            self.remote = remote
+            self.remotePort = remotePort
+            self.proto = proto
+        }
+    }
+
+    private let lock = NSLock()
+    private var active: (owner: UUID, generation: String)?
+    private var flows: [UUID: Key] = [:]
+    private var matchedTCP: UInt64 = 0
+    private var matchedUDP: UInt64 = 0
+    private var matchedOverlay: UInt64 = 0
+
+    func summary() -> String {
+        lock.withLock {
+            let now = Instant.now
+            let live = permits.values.filter { $0.until > now }.count
+            return "socketProvider=\(active != nil) activeFlows=\(live) tailscaleTCP=\(matchedTCP) tailscaleUDP=\(matchedUDP) tailnet=\(matchedOverlay)"
+        }
+    }
+    private var permits: [Key: (id: UUID, until: Instant)] = [:]
+    private var overlay: (name: String, index: UInt32, addresses: Set<Data>, until: Instant)?
+
+    func start(owner: UUID, generation: String) {
+        lock.withLock {
+            active = (owner, generation)
+            clear()
+        }
+    }
+
+    private func clear() {
+        flows.removeAll()
+        permits.removeAll()
+        overlay = nil
+        matchedTCP = 0
+        matchedUDP = 0
+        matchedOverlay = 0
+    }
+
+    func stop(owner: UUID) {
+        lock.withLock {
+            guard active?.owner == owner else { return }
+            active = nil
+            clear()
+        }
+    }
+
+    func running(generation: String) -> Bool {
+        lock.withLock { active?.generation == generation }
+    }
+
+    func record(owner: UUID, id: UUID, key: Key, now: Instant = .now) {
+        lock.withLock {
+            guard active?.owner == owner else { return }
+            if let old = flows.removeValue(forKey: id) { permits.removeValue(forKey: old) }
+            if let old = permits.removeValue(forKey: key) { flows.removeValue(forKey: old.id) }
+            if permits.count >= 2048 {
+                for (tuple, grant) in permits where grant.until <= now {
+                    permits.removeValue(forKey: tuple)
+                    flows.removeValue(forKey: grant.id)
+                }
+            }
+            guard permits.count < 2048 else { return }
+            flows[id] = key
+            permits[key] = (id, now.advanced(by: .seconds(15)))
+        }
+    }
+
+    func refresh(owner: UUID, id: UUID, now: Instant = .now) {
+        lock.withLock {
+            guard active?.owner == owner, let key = flows[id], permits[key]?.id == id else { return }
+            permits[key] = (id, now.advanced(by: .seconds(15)))
+        }
+    }
+
+    func remove(owner: UUID, id: UUID) {
+        lock.withLock {
+            guard active?.owner == owner, let key = flows.removeValue(forKey: id) else { return }
+            permits.removeValue(forKey: key)
+        }
+    }
+
+    func revoke(owner: UUID, matching key: Key) {
+        lock.withLock {
+            guard active?.owner == owner, let grant = permits.removeValue(forKey: key) else { return }
+            flows.removeValue(forKey: grant.id)
+        }
+    }
+
+    func allows(_ key: Key, generation: String, now: Instant = .now) -> Bool {
+        lock.withLock {
+            guard active?.generation == generation, let grant = permits[key] else { return false }
+            guard grant.until > now else { return false }
+            if key.proto == 6 { matchedTCP &+= 1 } else { matchedUDP &+= 1 }
+            return true
+        }
+    }
+
+    // Tailnet packets may also be presented on a separate utun. Limit them
+    // to the assigned interface addresses and the two Tailscale IP ranges.
+    func allowsOverlay(_ packet: UnsafeRawBufferPointer, outbound: Bool, name: String,
+                       index: UInt32, generation: String) -> Bool {
+        guard index > 0, name.hasPrefix("utun"), let pair = Self.overlayPair(packet, outbound: outbound) else { return false }
+        let now = Instant.now
+        return lock.withLock {
+            guard active?.generation == generation,
+                  permits.values.contains(where: { $0.until > now }) else { return false }
+            if overlay?.name != name || overlay?.index != index || (overlay?.until ?? now) <= now {
+                let addresses = Self.overlayAddresses(name: name, index: index)
+                overlay = (name, index, addresses, now.advanced(by: .seconds(2)))
+            }
+            guard overlay?.addresses.contains(pair.local) == true else { return false }
+            matchedOverlay &+= 1
+            return true
+        }
+    }
+
+    private static func inTailnet(_ address: Data) -> Bool {
+        if address.count == 4 { return address[0] == 100 && address[1] & 0xc0 == 64 }
+        return address.count == 16 && address.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])
+    }
+
+    static func overlayPair(_ bytes: UnsafeRawBufferPointer, outbound: Bool) -> (local: Data, remote: Data)? {
+        guard !bytes.isEmpty else { return nil }
+        let src: Data, dst: Data
+        switch bytes[0] >> 4 {
+        case 4:
+            guard bytes.count >= 20 else { return nil }
+            src = Data(bytes[12..<16])
+            dst = Data(bytes[16..<20])
+        case 6:
+            guard bytes.count >= 40 else { return nil }
+            src = Data(bytes[8..<24])
+            dst = Data(bytes[24..<40])
+        default: return nil
+        }
+        guard inTailnet(src), inTailnet(dst) else { return nil }
+        return outbound ? (src, dst) : (dst, src)
+    }
+
+    private static func overlayAddresses(name: String, index: UInt32) -> Set<Data> {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard if_nametoindex(name) == index, getifaddrs(&head) == 0, let head else { return [] }
+        defer { freeifaddrs(head) }
+        var addresses: Set<Data> = []
+        for item in sequence(first: head, next: { $0.pointee.ifa_next }) {
+            guard String(cString: item.pointee.ifa_name) == name,
+                  let sa = item.pointee.ifa_addr else { continue }
+            let address: Data
+            switch Int32(sa.pointee.sa_family) {
+            case AF_INET:
+                var ip = UnsafeRawPointer(sa).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
+                address = Data(bytes: &ip, count: 4)
+            case AF_INET6:
+                var ip = UnsafeRawPointer(sa).assumingMemoryBound(to: sockaddr_in6.self).pointee.sin6_addr
+                address = Data(bytes: &ip, count: 16)
+            default: continue
+            }
+            if inTailnet(address) { addresses.insert(address) }
+        }
+        guard addresses.contains(where: { $0.count == 16 }) else { return [] }
+        return addresses
     }
 }

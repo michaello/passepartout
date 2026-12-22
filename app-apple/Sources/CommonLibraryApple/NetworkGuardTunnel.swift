@@ -18,6 +18,8 @@ public final class NetworkGuardTunnel: @unchecked Sendable {
               let group = config["groupId"] as? String, let team = group.split(separator: ".").first,
               team.wholeMatch(of: /[A-Z0-9]{10}/) != nil,
               id.wholeMatch(of: /[a-zA-Z0-9.-]+/) != nil else { return }
+        let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
+        if diagnostics { NSLog("GuardDiagnostics binding tunnel interface=%@ index=%u", name, index) }
         let guardID = id.dropLast(".Tunnel".count) + ".NetworkGuard"
         lock.withLock {
             worker?.cancel()
@@ -28,7 +30,8 @@ public final class NetworkGuardTunnel: @unchecked Sendable {
                         connection.setCodeSigningRequirement(
                             "anchor apple generic and identifier \"\(guardID)\" and certificate leaf[subject.OU] = \"\(team)\""
                         )
-                        await Self.bind(connection, name: name, index: index)
+                        await Self.bind(connection, name: name, index: index, diagnostics: diagnostics)
+                        if diagnostics { NSLog("GuardDiagnostics tunnel binding ended") }
                     }
                     try? await Task.sleep(for: .seconds(2))
                 }
@@ -45,7 +48,7 @@ public final class NetworkGuardTunnel: @unchecked Sendable {
 
     deinit { stop() }
 
-    static func bind(_ connection: NSXPCConnection, name: String, index: UInt32) async {
+    static func bind(_ connection: NSXPCConnection, name: String, index: UInt32, diagnostics: Bool = false) async {
         let (events, ended) = AsyncStream<Void>.makeStream()
         connection.remoteObjectInterface = NSXPCInterface(with: GuardLiveness.self)
         connection.invalidationHandler = { ended.finish() }
@@ -62,6 +65,7 @@ public final class NetworkGuardTunnel: @unchecked Sendable {
         let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable _ in ended.finish() } as AnyObject
         guard proxy.bindTunnel?(name, index: index, reply: { @Sendable accepted in
             timeout.cancel()
+            if diagnostics { NSLog("GuardDiagnostics tunnel binding accepted=%d", accepted) }
             if !accepted { ended.finish() }
         }) != nil else { return }
         for await _ in events {}

@@ -31,6 +31,9 @@ public final class MacNetworkGuard {
     private let manager: any PacketGuardPreferences
     private var awaitingApprovalUntil: ContinuousClock.Instant?
     private var extensionReady = false
+    private var pendingApproval: SystemExtensionManager?
+    private var nextCheck = ContinuousClock.now
+    private let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
     private var failedSave: String?
 
     public convenience init?(bundle: Bundle = .main) {
@@ -65,9 +68,44 @@ public final class MacNetworkGuard {
         coordinator.observePacketGuard(.installing)
         while !Task.isCancelled {
             await refresh(coordinator: coordinator, selectedProfile: selectedProfile)
+            let register = coordinator.takeRegistrationRequest()
+            if !coordinator.isDisablingPacketGuard,
+               register || .now >= nextCheck || pendingApproval != nil {
+                await checkExtension(coordinator, register: register && coordinator.enforcement == .off)
+            }
+            if diagnostics {
+                NSLog("GuardDiagnostics poll extension=%@ enforcement=%@ tunnel=%@ preference=%d sockets=%d packets=%d",
+                      String(describing: coordinator.packetExtensionStatus), String(describing: coordinator.enforcement),
+                      String(describing: coordinator.tunnel), manager.isEnabled, manager.providerConfiguration?.filterSockets == true,
+                      manager.providerConfiguration?.filterPackets == true)
+            }
             await coordinator.waitForPacketGuardPoll()
         }
         coordinator.observePacketGuard(.unavailable)
+    }
+
+    // Extension approval and the filter preference are independent. This path
+    // never saves NEFilterManager or touches the packet tunnel.
+    private func checkExtension(_ coordinator: NetworkProtectionCoordinator, register: Bool) async {
+        nextCheck = .now.advanced(by: .seconds(15))
+        do {
+            if pendingApproval?.currentResult == .requiresRestart {
+                coordinator.observeExtension(.requiresRestart)
+                return
+            }
+            let query = SystemExtensionManager(identifier: identifier, version: version, build: build)
+            var status = try await query.load()
+            if status != .needsApproval { pendingApproval = nil }
+            if register, status == .unknown, !manager.isEnabled, !coordinator.isDisablingPacketGuard {
+                let installer = SystemExtensionManager(identifier: identifier, version: version, build: build)
+                status = try await installer.install()
+                if status == .needsApproval || status == .requiresRestart { pendingApproval = installer }
+            }
+            if status != .success { extensionReady = false }
+            coordinator.observeExtension(status)
+        } catch {
+            coordinator.observeExtension(.unknown, errorCode: (error as NSError).code)
+        }
     }
 
     // Single writer for both directions. Even a failed XPC probe or an outdated
@@ -112,7 +150,7 @@ public final class MacNetworkGuard {
     private func disableLoadedFilter() async throws {
         guard manager.isEnabled else { return }
         guard let saved = manager.providerConfiguration,
-              saved.filterPackets, !saved.filterSockets,
+              saved.filterPackets, !saved.filterSockets || saved.filterDataProviderBundleIdentifier == identifier,
               saved.filterPacketProviderBundleIdentifier == identifier else {
             throw FilterError.unexpectedProvider
         }
@@ -132,11 +170,19 @@ public final class MacNetworkGuard {
                 switch try await activation.install() {
                 case .success: break
                 case .needsApproval:
+                    pendingApproval = activation
+                    coordinator.observeExtension(.needsApproval)
                     awaitingApprovalUntil = .now.advanced(by: .seconds(120))
+                    return false
+                case .requiresRestart:
+                    pendingApproval = activation
+                    coordinator.observeExtension(.requiresRestart)
                     return false
                 default: return false
                 }
             }
+            coordinator.observeExtension(.success)
+            pendingApproval = nil
             extensionReady = true
             try await manager.loadFromPreferences()
         }
@@ -182,11 +228,14 @@ public final class MacNetworkGuard {
 
     private func verifySavedPolicy(_ coordinator: NetworkProtectionCoordinator) async -> Bool {
         guard manager.isEnabled, let saved = manager.providerConfiguration,
-              saved.filterPackets, !saved.filterSockets,
+              saved.filterPackets, saved.filterSockets, saved.filterDataProviderBundleIdentifier == identifier,
+              saved.vendorConfiguration?["tailscale"] as? Bool == true,
               saved.filterPacketProviderBundleIdentifier == identifier,
               let nonce = saved.vendorConfiguration?["generation"] as? String else { return false }
         let needsBinding = coordinator.tunnel == .connected && saved.vendorConfiguration?["lockdown"] as? Bool != true
         let verified = await NetworkGuardProbe.verify(group: group, identifier: identifier, nonce: nonce, requireTunnel: needsBinding)
+        if diagnostics { NSLog("GuardDiagnostics XPC verified=%d requireTunnel=%d", verified, needsBinding) }
+        if !verified { nextCheck = .now }
         // A connection completed while the probe was in flight. Wait for a
         // fresh probe with a live tunnel binding before reporting recovery.
         return verified && (needsBinding || coordinator.tunnel != .connected || saved.vendorConfiguration?["lockdown"] as? Bool == true)
@@ -194,7 +243,8 @@ public final class MacNetworkGuard {
 
     private func matches(_ desired: NEFilterProviderConfiguration) -> Bool {
         guard manager.isEnabled, let saved = manager.providerConfiguration,
-              saved.filterPackets, !saved.filterSockets,
+              saved.filterPackets, saved.filterSockets, saved.filterDataProviderBundleIdentifier == identifier,
+              saved.vendorConfiguration?["tailscale"] as? Bool == true,
               saved.filterPacketProviderBundleIdentifier == identifier,
               let data = saved.vendorConfiguration,
               data["schemaVersion"] as? Int == 1,

@@ -69,6 +69,24 @@ struct KillSwitchTests {
 
     @available(macOS 26, *)
     @Test
+    func registrationIsIndependentOfFilterActivation() async {
+        filter.persisted = false
+        await refresh()
+        coordinator.requestExtensionRegistration()
+        #expect(!coordinator.takeActivationRequest())
+        #expect(coordinator.takeRegistrationRequest())
+        #expect(!coordinator.takeRegistrationRequest())
+        coordinator.observeExtension(.success)
+        coordinator.requestExtensionRegistration()
+        #expect(!coordinator.takeRegistrationRequest())
+        await refresh()
+        #expect(coordinator.enforcement == .off)
+        #expect(filter.writes.isEmpty)
+        #expect(coordinator.tunnel == .connected)
+    }
+
+    @available(macOS 26, *)
+    @Test
     func disablingRetainsVPNAndStaysOff() async {
         let configuration = filter.providerConfiguration
         coordinator.requestPacketGuardDeactivation(confirmed: true)

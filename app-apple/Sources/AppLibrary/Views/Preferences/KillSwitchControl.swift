@@ -18,6 +18,21 @@ public struct KillSwitchControl: View {
     }
 
     public var body: some View {
+        switch coordinator.packetExtensionStatus {
+        case .success:
+            Text("Network Extension approved")
+        case .needsApproval:
+            Text("Approve Passepartout in System Settings → General → Login Items & Extensions.")
+        case .requiresRestart:
+            Text("Restart required for the Network Extension")
+        case .unknown:
+            if let code = coordinator.packetExtensionErrorCode {
+                Text("Network Extension error \(code)")
+            }
+            if coordinator.enforcement == .off {
+                Button("Register Network Extension") { coordinator.requestExtensionRegistration() }
+            }
+        }
         if coordinator.packetGuardDisableFailed {
             Text("Couldn’t confirm that the kill switch is off. Try again.")
         }

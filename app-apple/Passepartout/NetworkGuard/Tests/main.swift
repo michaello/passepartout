@@ -207,7 +207,7 @@ print("NetworkGuardPolicy: \(checks) checks passed; no live enforcement or persi
 if #available(macOS 26.0, *) {
     let endpoint = try NetworkGuardPrototypeConfiguration.Endpoint(address: "198.51.100.4", transport: .udp, port: 1194)
     let configuration = try NetworkGuardPrototypeConfiguration.make(applicationBundleIdentifier: "com.test.Passepartout", endpoints: [endpoint], expiresAt: Date().addingTimeInterval(60))
-    check(configuration.filterPackets && !configuration.filterSockets, "Prototype must request only packet filtering")
+    check(configuration.filterPackets && configuration.filterSockets, "Socket attribution and packet enforcement must be active")
     check(configuration.filterPacketProviderBundleIdentifier == "com.test.Passepartout.NetworkGuard", "Provider identifier must match the app being installed")
     let ownTeam = try NetworkGuardPrototypeConfiguration.make(applicationBundleIdentifier: "com.crispytoast.Passepartout", endpoints: [endpoint], expiresAt: Date().addingTimeInterval(60))
     check(ownTeam.filterPacketProviderBundleIdentifier == "com.crispytoast.Passepartout.NetworkGuard", "Provisioned app identifier must not select the upstream guard")
@@ -271,3 +271,62 @@ checkInterface("utun12", 32, true, true)
 binding.revoke(owner: secondOwner)
 checkInterface("utun12", 32, true, false)
 print("Including tunnel binding checks: \(checks)")
+
+// Shrimpy used Tailscale over DERP and UDP alongside a separate VPN.
+let flowStore = TailscaleFlows.shared
+let flowOwner = UUID()
+let generation = UUID().uuidString
+let tcpFlow = UUID()
+let udpFlow = UUID()
+var trustedSettings = good
+trustedSettings["generation"] = generation
+trustedSettings["tailscale"] = true
+let attributed = NetworkGuardPolicy(configuration: trustedSettings)
+let tlsFrame = ipv4(proto: 6, destinationPort: 443)
+let udpFrame = ipv4(destination: "198.51.100.7", sourcePort: 41641, destinationPort: 37429)
+let localIP = IPv4Address("192.0.2.2")!.rawValue
+let tlsKey = TailscaleFlows.Key(local: localIP, localPort: 50000, remote: IPv4Address("198.51.100.4")!.rawValue,
+                               remotePort: 443, proto: 6)!
+let udpKey = TailscaleFlows.Key(local: localIP, localPort: 41641, remote: IPv4Address("198.51.100.7")!.rawValue,
+                               remotePort: 37429, proto: 17)!
+flowStore.start(owner: flowOwner, generation: generation)
+check(!allows(attributed, tlsFrame), "Port 443 alone cannot authorize traffic")
+check(!allows(attributed, udpFrame), "Port 41641 alone cannot authorize traffic")
+flowStore.record(owner: UUID(), id: tcpFlow, key: tlsKey)
+check(!allows(attributed, tlsFrame), "A stopped provider cannot grant new access")
+flowStore.record(owner: flowOwner, id: tcpFlow, key: tlsKey)
+flowStore.record(owner: flowOwner, id: udpFlow, key: udpKey)
+check(allows(attributed, tlsFrame), "Verified relay connection")
+check(allows(attributed, udpFrame), "Verified peer UDP")
+check(allows(attributed, ipv4(proto: 6, destination: "192.0.2.2", source: "198.51.100.4",
+                              sourcePort: 443, destinationPort: 50000), outbound: false), "Relay return direction")
+check(!allows(attributed, ipv4(proto: 6, sourcePort: 50001, destinationPort: 443)), "Wrong local port")
+check(!allows(attributed, ipv4(proto: 6, source: "192.0.2.3", destinationPort: 443)), "Wrong local IP")
+check(!allows(attributed, ipv4(proto: 6, destination: "198.51.100.5", destinationPort: 443)), "Wrong remote IP")
+check(!allows(attributed, ipv4(destination: "198.51.100.7", sourcePort: 41641, destinationPort: 37430)), "Wrong peer port")
+check(!allows(attributed, ipv4(sourcePort: 41641, destinationPort: 53)), "UDP source port cannot grant DNS")
+check(!allows(attributed, ipv4(destinationPort: 3478)), "STUN requires ownership")
+check(!allows(.blockAll, tlsFrame), "Malformed policy cannot opt in")
+check(!allows(NetworkGuardPolicy(configuration: good), tlsFrame), "Previous config cannot inherit flows")
+check(!flowStore.allows(tlsKey, generation: "old"), "Policy generations are isolated")
+check(!flowStore.allows(tlsKey, generation: generation, now: .now.advanced(by: .seconds(16))), "Stale lease")
+flowStore.revoke(owner: flowOwner, matching: tlsKey)
+flowStore.refresh(owner: flowOwner, id: tcpFlow)
+check(!allows(attributed, tlsFrame), "Reused socket revokes old permission")
+flowStore.remove(owner: flowOwner, id: udpFlow)
+check(!allows(attributed, udpFrame), "Closed flow")
+let v6Key = TailscaleFlows.Key(local: IPv6Address("2001:db8::2")!.rawValue, localPort: 50000,
+                              remote: IPv6Address("2001:db8::4")!.rawValue, remotePort: 443, proto: 6)!
+let v6Frame = ipv6(proto: 6, body: transport(proto: 6, destination: 443))
+flowStore.record(owner: flowOwner, id: UUID(), key: v6Key)
+check(allows(attributed, v6Frame), "Exact IPv6 socket")
+flowStore.stop(owner: flowOwner)
+check(!allows(attributed, v6Frame), "Stop clears permissions")
+func innerTailnet(_ frame: [UInt8]) -> Bool {
+    frame.dropFirst(14).withUnsafeBytes { TailscaleFlows.overlayPair($0, outbound: true) != nil }
+}
+check(innerTailnet(ipv4(destination: "100.89.0.2", source: "100.64.0.1")), "Tailnet address pair")
+check(!innerTailnet(ipv4(destination: "1.1.1.1", source: "100.64.0.1")), "No exit node bypass")
+check(innerTailnet(ipv6(destination: "fd7a:115c:a1e0::2", source: "fd7a:115c:a1e0::1")), "Tailnet IPv6")
+check(!innerTailnet(ipv6(destination: "2001:db8::2", source: "fd7a:115c:a1e0::1")), "No IPv6 exit bypass")
+print("Including Tailscale isolation: \(checks)")

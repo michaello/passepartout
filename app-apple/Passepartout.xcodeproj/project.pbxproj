@@ -63,6 +63,7 @@
 		CE1AB4932F8A1CF70055BB33 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = CE1AB4922F8A1CF70055BB33 /* AppIcon.icon */; };
 		F17200000000000000000001 /* NetworkGuardPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000011; };
 		F17200000000000000000002 /* NetworkGuardProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000012; };
+		F17200000000000000000009 /* TailscaleFlowProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000017; };
 		F17200000000000000000003 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000013; };
 		F17200000000000000000004 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0EC332C92B8A1808000B9C2F; };
 /* End PBXBuildFile section */
@@ -202,6 +203,7 @@
 		CE1AB4922F8A1CF70055BB33 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		F17200000000000000000011 /* NetworkGuardPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkGuardPolicy.swift; sourceTree = "<group>"; };
 		F17200000000000000000012 /* NetworkGuardProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkGuardProvider.swift; sourceTree = "<group>"; };
+		F17200000000000000000017 /* TailscaleFlowProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleFlowProvider.swift; sourceTree = "<group>"; };
 		F17200000000000000000013 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		F17200000000000000000014 /* NetworkGuard.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NetworkGuard.plist; sourceTree = "<group>"; };
 		F17200000000000000000015 /* NetworkGuard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NetworkGuard.entitlements; sourceTree = "<group>"; };
@@ -473,7 +475,7 @@
 		};
 		F17200000000000000000020 /* NetworkGuard */ = {
 			isa = PBXGroup;
-			children = (F17200000000000000000011, F17200000000000000000012, F17200000000000000000013, F17200000000000000000014, F17200000000000000000015, );
+			children = (F17200000000000000000011, F17200000000000000000012, F17200000000000000000017, F17200000000000000000013, F17200000000000000000014, F17200000000000000000015, );
 			path = NetworkGuard;
 			sourceTree = "<group>";
 		};
@@ -890,7 +892,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F17200000000000000000031 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F17200000000000000000001, F17200000000000000000002, F17200000000000000000003, ); runOnlyForDeploymentPostprocessing = 0; };
+		F17200000000000000000031 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F17200000000000000000001, F17200000000000000000002, F17200000000000000000009, F17200000000000000000003, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */

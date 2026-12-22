@@ -40,7 +40,8 @@ struct NetworkProtectionTests {
         }
         let config = try MacNetworkGuard.configuration(app: app, profile: profile("192.0.2.1:51820"))
         #expect(config.filterPackets)
-        #expect(!config.filterSockets)
+        #expect(config.filterSockets)
+        #expect(config.filterDataProviderBundleIdentifier == app + ".NetworkGuard")
         #expect(config.filterPacketProviderBundleIdentifier == app + ".NetworkGuard")
         let settings = try #require(config.vendorConfiguration)
         #expect(settings["generation"] is String)

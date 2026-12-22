@@ -41,9 +41,11 @@ public enum NetworkGuardPrototypeConfiguration {
     static func lockdown(app: String) throws -> NEFilterProviderConfiguration {
         let config = NEFilterProviderConfiguration()
         config.filterPackets = true
-        config.filterSockets = false
+        config.filterSockets = true
         config.filterPacketProviderBundleIdentifier = try providerBundleIdentifier(for: app)
+        config.filterDataProviderBundleIdentifier = config.filterPacketProviderBundleIdentifier
         config.vendorConfiguration = [
+            "tailscale": true,
             "schemaVersion": 1, "lockdown": true,
             "expiresAt": Date.distantFuture.timeIntervalSince1970,
             "generation": UUID().uuidString,
@@ -65,9 +67,11 @@ public enum NetworkGuardPrototypeConfiguration {
         let identifier = try providerBundleIdentifier(for: applicationBundleIdentifier)
         let configuration = NEFilterProviderConfiguration()
         configuration.filterPackets = true
-        configuration.filterSockets = false
+        configuration.filterSockets = true
         configuration.filterPacketProviderBundleIdentifier = identifier
+        configuration.filterDataProviderBundleIdentifier = identifier
         configuration.vendorConfiguration = [
+            "tailscale": true,
             "schemaVersion": 1,
             "expiresAt": expiresAt.timeIntervalSince1970,
             "endpointExceptions": endpoints.map {

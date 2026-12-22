@@ -2,12 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NetworkGuardDiagnostics</key>
+	<string>$(CFG_GUARD_DIAGNOSTICS)</string>
     <key>NetworkExtension</key>
     <dict>
         <key>NEMachServiceName</key>
         <string>$(CFG_GROUP_ID).NetworkGuard</string>
         <key>NEProviderClasses</key>
         <dict>
+            <key>com.apple.networkextension.filter-data</key>
+            <string>$(PRODUCT_MODULE_NAME).TailscaleFlowProvider</string>
             <key>com.apple.networkextension.filter-packet</key>
             <string>$(PRODUCT_MODULE_NAME).NetworkGuardProvider</string>
         </dict>

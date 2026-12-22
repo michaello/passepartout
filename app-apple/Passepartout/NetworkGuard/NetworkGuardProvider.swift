@@ -7,7 +7,8 @@ import os
 
 final class NetworkGuardProvider: NEFilterPacketProvider {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Passepartout", category: "NetworkGuard")
-    private let observations = PacketObservations()
+    private let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
+    private var reporting: DispatchSourceTimer?
     private var liveness: GuardLivenessService?
 
     override func startFilter(completionHandler: @escaping (Error?) -> Void) {
@@ -17,8 +18,19 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
         liveness = nil
         let configuration = filterConfiguration.vendorConfiguration
         let policy = NetworkGuardPolicy(configuration: configuration)
-        let observations = observations
+        reporting?.cancel()
+        reporting = nil
+        let observations = diagnostics ? PacketObservations() : nil
         let logger = logger
+        if let observations {
+            let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+            timer.schedule(deadline: .now() + 5, repeating: 5)
+            timer.setEventHandler {
+                logger.notice("GuardDiagnostics \(observations.summary(), privacy: .public) \(TailscaleFlows.shared.summary(), privacy: .public)")
+            }
+            reporting = timer
+            timer.resume()
+        }
         let binding = TunnelBinding()
         packetHandler = { _, interface, direction, bytes, length in
             guard direction == .outbound || direction == .inbound else { return .drop }
@@ -26,7 +38,7 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
             let name = String(cString: nw_interface_get_name(interface))
             let allowed = policy.allows(frame, outbound: direction == .outbound, name: name,
                                         index: nw_interface_get_index(interface), binding: binding)
-            if observations.record(interface: name, outbound: direction == .outbound, allowed: allowed) {
+            if observations?.record(interface: name, outbound: direction == .outbound, allowed: allowed) == true {
                 // Metadata only; never log packet content, addresses, or credentials.
                 logger.notice("First packet: interface=\(name, privacy: .public) outbound=\(direction == .outbound) allowed=\(allowed) length=\(length)")
             }
@@ -37,7 +49,7 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
            let expiry = configuration?["expiresAt"] as? Double {
             liveness = GuardLivenessService(provider: self, generation: generation, expiry: expiry, binding: binding)
         }
-        logger.notice("Packet handler installed with \(policy.endpoints.count) endpoint exceptions.")
+        if diagnostics { logger.notice("GuardDiagnostics packet handler installed endpoints=\(policy.endpoints.count)") }
         completionHandler(nil)
     }
 
@@ -46,7 +58,9 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
         liveness = nil
         // Leave the drop-capable handler installed for the remainder of our lifetime.
         // The OS behavior after process termination is an explicit release gate.
-        logger.warning("Packet filter stopping, reason=\(reason.rawValue) observations=\(self.observations.summary(), privacy: .public)")
+        reporting?.cancel()
+        reporting = nil
+        if diagnostics { logger.notice("GuardDiagnostics packet filter stopping reason=\(reason.rawValue)") }
         completionHandler()
     }
 }
@@ -139,6 +153,7 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
               expiry > Date().timeIntervalSince1970,
               let config = provider.filterConfiguration.vendorConfiguration,
               config["generation"] as? String == generation,
+              config["tailscale"] as? Bool == true, TailscaleFlows.shared.running(generation: generation),
               (!NetworkGuardPolicy(configuration: config).endpoints.isEmpty || config["lockdown"] as? Bool == true) else {
             reply(false)
             return

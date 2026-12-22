@@ -61,6 +61,27 @@ public final class NetworkProtectionCoordinator {
     // The independent Mac filter also protects existing profiles without rewriting
     // their saved packet tunnel settings or changing the user's selected server.
     public private(set) var monitoringPacketGuard = false
+    public private(set) var packetExtensionStatus: ExtensionInstallerResult = .unknown
+    public private(set) var packetExtensionErrorCode: Int?
+    private var registrationRequested = false
+
+    public func requestExtensionRegistration() {
+        guard monitoringPacketGuard, enforcement == .off, !isDisablingPacketGuard,
+              packetExtensionStatus == .unknown else { return }
+        registrationRequested = true
+        pollDelay?.cancel()
+    }
+
+    func takeRegistrationRequest() -> Bool {
+        defer { registrationRequested = false }
+        return registrationRequested
+    }
+
+    func observeExtension(_ status: ExtensionInstallerResult, errorCode: Int? = nil) {
+        packetExtensionStatus = status
+        packetExtensionErrorCode = errorCode
+    }
+
     private var enableRequested = false
     public private(set) var isDisablingPacketGuard = false
     public private(set) var packetGuardDisableFailed = false
@@ -69,6 +90,7 @@ public final class NetworkProtectionCoordinator {
     public func requestPacketGuardActivation() {
         guard monitoringPacketGuard, !isDisablingPacketGuard,
               enforcement == .off || enforcement == .unavailable || enforcement == .failed else { return }
+        registrationRequested = false
         enableRequested = true
         packetGuardDisableFailed = false
         pollDelay?.cancel()
@@ -79,6 +101,7 @@ public final class NetworkProtectionCoordinator {
     public func requestPacketGuardDeactivation(confirmed: Bool) {
         guard confirmed, monitoringPacketGuard, !isDisablingPacketGuard else { return }
         enableRequested = false
+        registrationRequested = false
         packetGuardDisableFailed = false
         isDisablingPacketGuard = true
         pollDelay?.cancel()
@@ -91,7 +114,7 @@ public final class NetworkProtectionCoordinator {
     }
 
     func waitForPacketGuardPoll() async {
-        guard !enableRequested, !isDisablingPacketGuard else { return }
+        guard !registrationRequested, !enableRequested, !isDisablingPacketGuard else { return }
         let delay = Task<Void, Never> { try? await Task.sleep(for: .seconds(3)) }
         pollDelay = delay
         await withTaskCancellationHandler {
