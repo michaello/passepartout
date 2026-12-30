@@ -58,7 +58,7 @@ struct KillSwitchTests {
     @available(macOS 26, *)
     private func refresh() async {
         let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
-                                     version: "1", build: 1, manager: filter)
+                                     version: "1", build: 1, manager: filter, wantsProtection: false)
         await driver.refresh(coordinator: coordinator) {
             Issue.record("Disabling must not select or install a VPN profile")
             return nil
@@ -90,13 +90,10 @@ struct KillSwitchTests {
 
     @available(macOS 26, *)
     @Test
-    func offlineLaunchRearmsUntilExplicitlyDisabled() async throws {
-        let suite = "test.NetworkGuard." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func offlineLaunchRearmsAfterSessionPause() async throws {
         func launch(verified: Bool = true) -> MacNetworkGuard {
             MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
-                            version: "1", build: 1, manager: filter, defaults: defaults,
+                            version: "1", build: 1, manager: filter,
                             checkTailscale: { true }, loadExtension: { .success },
                             verifyFilter: { _, _, nonce, binding in verified && !nonce.isEmpty && !binding })
         }
@@ -116,11 +113,12 @@ struct KillSwitchTests {
         #expect(filter.persisted)
         coordinator.requestPacketGuardDeactivation(confirmed: true)
         await driver.refresh(coordinator: coordinator) { nil }
-        await launch().refresh(coordinator: coordinator) { nil }
+        await driver.refresh(coordinator: coordinator) { nil }
         #expect(coordinator.enforcement == .off)
         #expect(filter.writes == [true, true, false])
-        coordinator.requestPacketGuardActivation()
         await launch().refresh(coordinator: coordinator) { nil }
+        #expect(coordinator.enforcement == .lockdown)
+        #expect(coordinator.tunnel == .disconnected)
         filter.persisted = false
         await launch().refresh(coordinator: coordinator) { nil }
         #expect(filter.writes == [true, true, false, true, true])
@@ -130,11 +128,8 @@ struct KillSwitchTests {
     @available(macOS 26, *)
     @Test
     func failedSaveNeverClaimsBlockingOrLoopsPrompts() async throws {
-        let suite = "test.NetworkGuard." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
-                                     version: "1", build: 1, manager: filter, defaults: defaults,
+                                     version: "1", build: 1, manager: filter,
                                      checkTailscale: { true }, loadExtension: { .success })
         filter.persisted = false
         filter.failure = .save

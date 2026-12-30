@@ -32,11 +32,8 @@ public final class MacNetworkGuard {
     private let checkTailscale: @Sendable () -> Bool
     private let loadExtension: @MainActor () async throws -> ExtensionInstallerResult
     private let verifyFilter: @MainActor (String, String, String, Bool) async -> Bool
-    private let defaults: UserDefaults?
-    private static let intentKey = "macKillSwitchEnabled"
-    private var wantsProtection: Bool {
-        didSet { defaults?.set(wantsProtection, forKey: Self.intentKey) }
-    }
+    // A confirmed pause lasts only until the next launch, including login.
+    private var wantsProtection: Bool
     private var submittedActivation = false
     private var extensionReady = false
     private var pendingApproval: SystemExtensionManager?
@@ -56,19 +53,16 @@ public final class MacNetworkGuard {
                 .appendingPathComponent("Contents/Library/SystemExtensions/\(identifier).systemextension").path)
         else { return nil }
         self.init(app: app, group: group, identifier: identifier, version: version, build: build,
-                  manager: NEFilterManager.shared(), defaults: .standard)
+                  manager: NEFilterManager.shared())
     }
 
     init(app: String, group: String, identifier: String, version: String, build: Int,
-         manager: any PacketGuardPreferences, defaults: UserDefaults? = nil,
+         manager: any PacketGuardPreferences, wantsProtection: Bool = true,
          checkTailscale: @escaping @Sendable () -> Bool = { TailscaleSocketSnapshot.preflight() },
          loadExtension: (@MainActor () async throws -> ExtensionInstallerResult)? = nil,
          verifyFilter: @escaping @MainActor (String, String, String, Bool) async -> Bool = NetworkGuardProbe.verify) {
         self.manager = manager
-        self.defaults = defaults
-        // In builds embedding NetworkGuard, only a confirmed in-app disable
-        // opts out. A missing OS preference is not evidence of user intent.
-        wantsProtection = defaults?.object(forKey: Self.intentKey) as? Bool ?? (defaults != nil)
+        self.wantsProtection = wantsProtection
         self.checkTailscale = checkTailscale
         self.loadExtension = loadExtension ?? {
             try await SystemExtensionManager(identifier: identifier, version: version, build: build).load()
@@ -86,12 +80,18 @@ public final class MacNetworkGuard {
         selectedProfile: () -> Profile?
     ) async {
         coordinator.observePacketGuard(.installing)
+        var lastState: String?
         while !Task.isCancelled {
             await refresh(coordinator: coordinator, selectedProfile: selectedProfile)
             let register = coordinator.takeRegistrationRequest()
             if !coordinator.isDisablingPacketGuard,
                register || .now >= nextCheck || pendingApproval != nil {
                 await checkExtension(coordinator, register: register && coordinator.enforcement == .off)
+            }
+            let state = "enforcement=\(coordinator.enforcement) tunnel=\(coordinator.tunnel)"
+            if state != lastState {
+                NSLog("NetworkGuard %@", state)
+                lastState = state
             }
             if diagnostics {
                 NSLog("GuardDiagnostics poll extension=%@ enforcement=%@ tunnel=%@ preference=%d sockets=%d packets=%d",

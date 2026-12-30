@@ -69,7 +69,7 @@ public struct KillSwitchControl: View {
         Task { @MainActor in
             let alert = NSAlert()
             alert.messageText = String(localized: "Turn off the kill switch?")
-            alert.informativeText = String(localized: "This leaves your VPN connection unchanged. Without the kill switch, traffic can use the internet directly if the VPN disconnects.")
+            alert.informativeText = String(localized: "Traffic can use the internet directly if the VPN disconnects. The kill switch turns back on the next time Passepartout starts.")
             alert.addButton(withTitle: String(localized: "Cancel"))
             alert.addButton(withTitle: String(localized: "Turn Off")).hasDestructiveAction = true
             alert.alertStyle = .warning
