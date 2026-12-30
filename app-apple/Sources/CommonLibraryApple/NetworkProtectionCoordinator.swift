@@ -116,13 +116,8 @@ public final class NetworkProtectionCoordinator {
         observePacketGuard(succeeded ? .off : .failed)
     }
 
-    func rejectUnsafeActivation() {
-        tailscaleCheckFailed = true
-        observePacketGuard(.unavailable)
-    }
-
-    func clearTailscaleFailure() {
-        tailscaleCheckFailed = false
+    func observeTailscaleAvailability(_ available: Bool) {
+        tailscaleCheckFailed = !available
     }
 
     func waitForPacketGuardPoll() async {
@@ -146,7 +141,6 @@ public final class NetworkProtectionCoordinator {
         monitoringPacketGuard = true
         guard !isDisablingPacketGuard else { return }
         if state == .off { packetGuardDisableFailed = false }
-        if state == .armed || state == .lockdown { tailscaleCheckFailed = false }
         enforcement = state
     }
 

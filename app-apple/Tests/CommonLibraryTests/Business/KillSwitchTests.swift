@@ -69,22 +69,21 @@ struct KillSwitchTests {
 
     @available(macOS 26, *)
     @Test
-    func missingTailscaleOwnershipCannotArmOrStopTheVPN() async {
+    func missingTailscaleOwnershipStillArmsWithoutStoppingVPN() async {
         filter.persisted = false
         await refresh()
         coordinator.requestPacketGuardActivation()
         let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
-                                     version: "1", build: 1, manager: filter, checkTailscale: { false })
-        await driver.refresh(coordinator: coordinator) {
-            Issue.record("Preflight must run before any profile operation")
-            return nil
-        }
-        #expect(filter.writes.isEmpty)
+                                     version: "1", build: 1, manager: filter, checkTailscale: { false },
+                                     loadExtension: { .success }, verifyFilter: { _, _, _, _ in true })
+        await driver.refresh(coordinator: coordinator) { nil }
+        #expect(filter.writes == [true])
         #expect(coordinator.tailscaleCheckFailed)
-        #expect(coordinator.status == .protectionUnavailable)
+        #expect(coordinator.enforcement == .lockdown)
+        #expect(coordinator.status == .networkBlocked)
         #expect(coordinator.tunnel == .connected)
         #expect(coordinator.policy == .requireVPN)
-        coordinator.requestPacketGuardActivation()
+        coordinator.observeTailscaleAvailability(true)
         #expect(!coordinator.tailscaleCheckFailed)
     }
 

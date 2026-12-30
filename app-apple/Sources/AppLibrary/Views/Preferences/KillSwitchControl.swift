@@ -34,7 +34,7 @@ public struct KillSwitchControl: View {
             }
         }
         if coordinator.tailscaleCheckFailed {
-            Text("Kill switch is inactive. Waiting to verify Tailscale or for the Mac to go offline.")
+            Text("Couldn’t verify Tailscale connections. The kill switch may block them.")
         }
         if coordinator.packetGuardDisableFailed {
             Text("Couldn’t confirm that the kill switch is off. Try again.")

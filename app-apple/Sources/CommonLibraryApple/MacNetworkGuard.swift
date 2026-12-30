@@ -2,6 +2,7 @@
 
 #if os(macOS)
 import Foundation
+import OSLog
 @preconcurrency import NetworkExtension
 import Partout
 
@@ -80,6 +81,7 @@ public final class MacNetworkGuard {
         selectedProfile: () -> Profile?
     ) async {
         coordinator.observePacketGuard(.installing)
+        let logger = Logger(subsystem: app, category: "NetworkGuard")
         var lastState: String?
         while !Task.isCancelled {
             await refresh(coordinator: coordinator, selectedProfile: selectedProfile)
@@ -90,7 +92,7 @@ public final class MacNetworkGuard {
             }
             let state = "enforcement=\(coordinator.enforcement) tunnel=\(coordinator.tunnel)"
             if state != lastState {
-                NSLog("NetworkGuard %@", state)
+                logger.notice("NetworkGuard \(state, privacy: .public)")
                 lastState = state
             }
             if diagnostics {
@@ -155,16 +157,11 @@ public final class MacNetworkGuard {
                 coordinator.observePacketGuard(.off)
                 return
             }
-            // Only before enabling a previously inactive filter. Never switch
-            // off an active rule if a socket or signature check later fails.
-            if !manager.isEnabled, !checkTailscale() {
-                coordinator.rejectUnsafeActivation()
-                return
-            }
+            // The provider verifies each Tailscale exception independently.
+            // An unavailable socket table must not leave direct traffic open.
+            coordinator.observeTailscaleAvailability(checkTailscale())
             if !manager.isEnabled { extensionReady = false }
-            coordinator.clearTailscaleFailure()
             let verified = try await reconcile(selectedProfile, coordinator: coordinator)
-            if coordinator.tailscaleCheckFailed, !manager.isEnabled { return }
             let lockdown = manager.providerConfiguration?.vendorConfiguration?["lockdown"] as? Bool == true
             coordinator.observePacketGuard(verified ? (lockdown ? .lockdown : .armed) : .unavailable)
         } catch {
@@ -242,12 +239,6 @@ public final class MacNetworkGuard {
             let key = profile?.id.uuidString ?? "lockdown"
             guard !coordinator.isDisablingPacketGuard, failedSave != key,
                   manager.isEnabled || failedSave == nil else { return false }
-            // Extension approval can take minutes. Verify again immediately
-            // before the first save, since the underlying network can change.
-            if !manager.isEnabled, !checkTailscale() {
-                coordinator.rejectUnsafeActivation()
-                return false
-            }
             failedSave = key
             coordinator.observePacketGuard(.installing)
             manager.providerConfiguration = desired
