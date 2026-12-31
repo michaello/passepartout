@@ -9,15 +9,17 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Passepartout", category: "NetworkGuard")
     private let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
     private var reporting: DispatchSourceTimer?
+    private var observation: NSKeyValueObservation?
     private var liveness: GuardLivenessService?
 
     override func startFilter(completionHandler: @escaping (Error?) -> Void) {
-        // Capture an immutable, OS-persisted policy before installing the handler.
-        // No app connection or VPN-status notification can turn this into allow-all.
         liveness?.stop()
         liveness = nil
-        let configuration = filterConfiguration.vendorConfiguration
-        let policy = NetworkGuardPolicy(configuration: configuration)
+        observation?.invalidate()
+        let policy = LiveGuardPolicy()
+        observation = observe(\.filterConfiguration, options: [.initial, .new]) { provider, _ in
+            policy.reload { provider.filterConfiguration.vendorConfiguration }
+        }
         reporting?.cancel()
         reporting = nil
         let observations = diagnostics ? PacketObservations() : nil
@@ -36,7 +38,7 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
             guard direction == .outbound || direction == .inbound else { return .drop }
             let frame = UnsafeRawBufferPointer(start: bytes, count: length)
             let name = String(cString: nw_interface_get_name(interface))
-            let allowed = policy.allows(frame, outbound: direction == .outbound, name: name,
+            let allowed = policy.current.allows(frame, outbound: direction == .outbound, name: name,
                                         index: nw_interface_get_index(interface), binding: binding)
             if observations?.record(interface: name, outbound: direction == .outbound, allowed: allowed) == true {
                 // Metadata only; never log packet content, addresses, or credentials.
@@ -44,18 +46,16 @@ final class NetworkGuardProvider: NEFilterPacketProvider {
             }
             return allowed ? .allow : .drop
         }
-        if !policy.endpoints.isEmpty || configuration?["lockdown"] as? Bool == true,
-           let generation = configuration?["generation"] as? String,
-           let expiry = configuration?["expiresAt"] as? Double {
-            liveness = GuardLivenessService(provider: self, generation: generation, expiry: expiry, binding: binding)
-        }
-        if diagnostics { logger.notice("GuardDiagnostics packet handler installed endpoints=\(policy.endpoints.count)") }
+        liveness = GuardLivenessService(provider: self, policy: policy, binding: binding)
         completionHandler(nil)
     }
 
     override func stopFilter(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         liveness?.stop()
         liveness = nil
+        observation?.invalidate()
+        observation = nil
+        packetHandler = { _, _, _, _, _ in .drop }
         // Leave the drop-capable handler installed for the remainder of our lifetime.
         // The OS behavior after process termination is an explicit release gate.
         reporting?.cancel()
@@ -103,25 +103,22 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
     private weak var provider: NetworkGuardProvider?
     private let listener: NSXPCListener
     private let binding: TunnelBinding
-    private let generation: String
-    private let expiry: Double
+    private let policy: LiveGuardPolicy
     private let lock = NSLock()
     private var active = true
     private let connections = NSHashTable<NSXPCConnection>.weakObjects()
 
-    init?(provider: NetworkGuardProvider, generation: String, expiry: Double, binding: TunnelBinding) {
+    init?(provider: NetworkGuardProvider, policy: LiveGuardPolicy, binding: TunnelBinding) {
         self.binding = binding
         let suffix = ".NetworkGuard"
-        guard !generation.isEmpty, expiry > Date().timeIntervalSince1970,
-              let identifier = Bundle.main.bundleIdentifier, identifier.hasSuffix(suffix),
+        guard let identifier = Bundle.main.bundleIdentifier, identifier.hasSuffix(suffix),
               let config = Bundle.main.object(forInfoDictionaryKey: "NetworkExtension") as? [String: Any],
               let service = config["NEMachServiceName"] as? String, service.hasSuffix(suffix),
               let team = service.split(separator: ".").first,
               team.wholeMatch(of: #/[A-Z0-9]{10}/#) != nil,
               identifier.wholeMatch(of: #/[a-zA-Z0-9.-]+/#) != nil else { return nil }
         self.provider = provider
-        self.generation = generation
-        self.expiry = expiry
+        self.policy = policy
         listener = NSXPCListener(machServiceName: service)
         super.init()
         let client = identifier.dropLast(suffix.count)
@@ -147,14 +144,11 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
     }
 
     func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void) {
-        guard let provider, provider.packetHandler != nil,
-              generation == self.generation,
+        // A probe can race KVO delivery. Only read policy from the system provider.
+        policy.reload { provider?.filterConfiguration.vendorConfiguration }
+        guard provider?.packetHandler != nil, policy.current.generation == generation,
               !requireTunnel || binding.hasLiveInterface,
-              expiry > Date().timeIntervalSince1970,
-              let config = provider.filterConfiguration.vendorConfiguration,
-              config["generation"] as? String == generation,
-              config["tailscale"] as? Bool == true, TailscaleFlows.shared.running(generation: generation),
-              (!NetworkGuardPolicy(configuration: config).endpoints.isEmpty || config["lockdown"] as? Bool == true) else {
+              TailscaleFlows.shared.running(generation: generation) else {
             reply(false)
             return
         }

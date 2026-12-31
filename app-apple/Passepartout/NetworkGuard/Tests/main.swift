@@ -105,6 +105,33 @@ check(!allows(v6, invalid), "Unknown IPv6 extension headers must be blocked")
 
 let now = Date().timeIntervalSince1970
 let good: [String: Any] = ["schemaVersion": 1, "expiresAt": now + 60, "endpointExceptions": [["address": "198.51.100.4", "protocolNumber": 17, "port": 1194]]]
+let live = LiveGuardPolicy()
+var revision = good
+revision["tailscale"] = true
+revision["generation"] = "A"
+live.reload { revision }
+check(allows(live.current, packet), "First revision should allow A")
+revision["generation"] = "B"
+revision["endpointExceptions"] = [["address": "198.51.100.5", "protocolNumber": 17, "port": 1194]]
+live.reload { revision }
+check(!allows(live.current, packet) && live.current.generation == "B", "Revoke A without restarting")
+check(allows(live.current, ipv4(destination: "198.51.100.5")), "Allow B immediately")
+revision["generation"] = "lockdown"
+revision["lockdown"] = true
+revision["endpointExceptions"] = []
+live.reload { revision }
+check(live.current.endpoints.isEmpty, "Enter lockdown")
+revision = good
+revision["tailscale"] = true
+revision["generation"] = "renewed"
+revision["expiresAt"] = now + 86400
+live.reload { revision }
+check(allows(live.current, packet) && live.current.generation == "renewed", "Leave lockdown")
+revision["expiresAt"] = now - 1
+live.reload { revision }
+check(!allows(live.current, packet) && live.current.generation == nil, "Fail closed on expired update")
+live.reload { nil }
+check(live.current.generation == nil, "Reject missing policy")
 check(allows(NetworkGuardPolicy(configuration: good), packet), "Valid saved policy must load")
 check(!allows(NetworkGuardPolicy(configuration: nil), packet), "Missing saved policy must block")
 for field in ["schemaVersion", "expiresAt", "endpointExceptions"] {
@@ -397,6 +424,14 @@ check(!allows(attributed, ipv4(proto: 6, sourcePort: 50001, destinationPort: 443
 check(!allows(attributed, ipv4(source: "192.0.2.3", sourcePort: 41641, destinationPort: 37429)), "Wrong interface IP")
 check(!allows(attributed, ipv4(sourcePort: 41642, destinationPort: 37429)), "Other UDP app")
 check(!flowStore.allows(udpKey, generation: generation, now: sampledAt.advanced(by: .milliseconds(500))), "Expired")
+flowStore.refreshGeneration(owner: UUID()) { "obsolete owner" }
+check(flowStore.running(generation: generation), "Ignore late socket callback")
+flowStore.refreshGeneration(owner: flowOwner) { "replacement" }
+check(!allows(attributed, udpFrame), "Retire old generation")
+check(!flowStore.allows(udpKey, generation: "replacement"), "Do not inherit socket grants")
+flowStore.refreshGeneration(owner: flowOwner) { generation }
+flowStore.update(owner: flowOwner, sockets: captured, sampledAt: .now)
+check(allows(attributed, udpFrame), "Fresh socket sample restores grant")
 flowStore.revoke(owner: flowOwner, matching: udpKey)
 check(!allows(attributed, udpFrame), "Conflicting flow invalidates UDP ownership")
 flowStore.update(owner: flowOwner, sockets: nil, sampledAt: .now)

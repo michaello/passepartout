@@ -82,6 +82,23 @@ final class TunnelBinding: @unchecked Sendable {
     }
 }
 
+// Each callback reads one complete revision. Serialize reads of the OS source too,
+// so overlapping notifications cannot put an older revision back.
+final class LiveGuardPolicy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = NetworkGuardPolicy.blockAll
+
+    var current: NetworkGuardPolicy { lock.withLock { value } }
+
+    func reload(_ read: () -> [String: Any]?) {
+        lock.withLock {
+            let configuration = read()
+            let next = NetworkGuardPolicy(configuration: configuration)
+            value = next.generation == nil ? .blockAll : next
+        }
+    }
+}
+
 struct NetworkGuardPolicy {
     struct Endpoint {
         let address: Data
@@ -103,6 +120,7 @@ struct NetworkGuardPolicy {
 
     private let expiresAt: Date
     private var tailscaleGeneration: String?
+    var generation: String? { Date() < expiresAt ? tailscaleGeneration : nil }
 
     static let blockAll = NetworkGuardPolicy(endpoints: [])
 
@@ -390,6 +408,16 @@ final class TailscaleFlows: @unchecked Sendable {
         matchedTCP = 0
         matchedUDP = 0
         matchedOverlay = 0
+    }
+
+    func refreshGeneration(owner: UUID, read: () -> String?) {
+        lock.withLock {
+            guard active?.owner == owner else { return }
+            let generation = read() ?? ""
+            guard active?.generation != generation else { return }
+            clear()
+            active = (owner, generation)
+        }
     }
 
     func stop(owner: UUID) {

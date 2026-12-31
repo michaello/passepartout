@@ -12,6 +12,7 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     private let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
     private let registry = TailscaleFlows.shared
     private let sampling = DispatchQueue(label: "NetworkGuard.TailscaleSockets", qos: .utility)
+    private var observation: NSKeyValueObservation?
     private var socketTimer: DispatchSourceTimer?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Passepartout", category: "Tailscale")
 
@@ -21,7 +22,13 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
             completionHandler(CocoaError(.coderInvalidValue))
             return
         }
+        observation?.invalidate()
         registry.start(owner: owner, generation: generation)
+        observation = observe(\.filterConfiguration, options: [.initial, .new]) { [registry, owner] provider, _ in
+            registry.refreshGeneration(owner: owner) {
+                NetworkGuardPolicy(configuration: provider.filterConfiguration.vendorConfiguration).generation
+            }
+        }
         // Seed existing DERP connections before returning from startup. Poll
         // off the packet path so no network stack locks are held during lookup.
         socketTimer?.cancel()
@@ -48,6 +55,8 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     }
 
     override func stopFilter(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        observation?.invalidate()
+        observation = nil
         socketTimer?.cancel()
         socketTimer = nil
         registry.stop(owner: owner)

@@ -126,6 +126,21 @@ struct KillSwitchTests {
 
     @available(macOS 26, *)
     @Test
+    func saveKeyTracksEndpointChangesOnly() throws {
+        func key(_ address: String) throws -> NSArray? {
+            let endpoint = try NetworkGuardPrototypeConfiguration.Endpoint(address: address, transport: .udp, port: 51820)
+            let config = try NetworkGuardPrototypeConfiguration.make(applicationBundleIdentifier: app, endpoints: [endpoint], expiresAt: Date().addingTimeInterval(60))
+            config.vendorConfiguration?["generation"] = UUID().uuidString
+            return MacNetworkGuard.saveKey(config)
+        }
+        let old = try key("192.0.2.1")
+        #expect(old != nil)
+        #expect(try old == key("192.0.2.1"))
+        #expect(try old != key("192.0.2.2"))
+    }
+
+    @available(macOS 26, *)
+    @Test
     func failedSaveNeverClaimsBlockingOrLoopsPrompts() async throws {
         let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",
                                      version: "1", build: 1, manager: filter,

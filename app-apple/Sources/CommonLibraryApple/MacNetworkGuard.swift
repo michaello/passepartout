@@ -40,7 +40,13 @@ public final class MacNetworkGuard {
     private var pendingApproval: SystemExtensionManager?
     private var nextCheck = ContinuousClock.now
     private let diagnostics = Bundle.main.object(forInfoDictionaryKey: "NetworkGuardDiagnostics") as? String == "YES"
-    private var failedSave: String?
+    private var failedSave: NSArray?
+    private var retryAfter = ContinuousClock.now
+
+    // The endpoint list is empty only for lockdown. Generation and expiry change every poll.
+    static func saveKey(_ configuration: NEFilterProviderConfiguration) -> NSArray? {
+        configuration.vendorConfiguration?["endpointExceptions"] as? NSArray
+    }
 
     public convenience init?(bundle: Bundle = .main) {
         guard let app = bundle.bundleIdentifier,
@@ -236,9 +242,10 @@ public final class MacNetworkGuard {
                 }
             }
             // Do not repeat a declined system prompt on every monitor tick.
-            let key = profile?.id.uuidString ?? "lockdown"
-            guard !coordinator.isDisablingPacketGuard, failedSave != key,
-                  manager.isEnabled || failedSave == nil else { return false }
+            guard let key = Self.saveKey(desired), !coordinator.isDisablingPacketGuard,
+                  manager.isEnabled || failedSave == nil,
+                  failedSave != key || (manager.isEnabled && .now >= retryAfter) else { return false }
+            retryAfter = .now.advanced(by: .seconds(30))
             failedSave = key
             coordinator.observePacketGuard(.installing)
             manager.providerConfiguration = desired
