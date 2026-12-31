@@ -2,6 +2,7 @@
 
 #if os(macOS)
 import Foundation
+import LightweightCodeRequirements
 @preconcurrency import Security
 
 // The packet filter sees a TCP SYN before the socket callback necessarily has
@@ -11,6 +12,7 @@ struct TailscaleSocketSnapshot: Sendable {
     var tcp = Set<Key>()
     var udpAddresses = Set<Data>()
     var tailnetPresent = false
+    var devices = Set<DeviceKey>()
     var ready: Bool { !tcp.isEmpty && !udpAddresses.isEmpty }
 
     func allows(_ key: Key) -> Bool {
@@ -19,19 +21,38 @@ struct TailscaleSocketSnapshot: Sendable {
             && udpAddresses.contains(key.local)
     }
 
-    static func capture() -> Self? {
+    static func capture(includingDevices: Bool = false) -> Self? {
         guard let links = interfaces(),
-              let udp = readTable(tcp: false) else { return nil }
+              let udp = readTable(tcp: false, includingDevices: includingDevices) else { return nil }
         var result = Self(tailnetPresent: links.tailnet)
         let bindings = udp.filter { $0.localPort == 41641 }
         // Tailscale uses exclusive IPv4 and IPv6 wildcard UDP sockets on
         // these Macs. A sharing option, ambiguous owner or other binding
         // on this port invalidates the port exception.
-        guard let pid = bindings.first?.pid, pid > 0,
-              bindings.allSatisfy({ $0.pid == pid && $0.exclusiveWildcard }),
-              Set(bindings.map { $0.local.count }).count == bindings.count,
-              verified(pid: pid) else { return result }
-        guard let tcp = readTable(tcp: true, owner: pid) else { return nil }
+        let pid = bindings.first?.pid ?? -1
+        let hasRelay = pid > 0 && bindings.allSatisfy { $0.pid == pid && $0.exclusiveWildcard }
+            && Set(bindings.map { $0.local.count }).count == bindings.count && verified(pid: pid)
+        guard hasRelay || includingDevices else { return result }
+        let tcp = readTable(tcp: true, owner: hasRelay ? pid : -1, includingDevices: includingDevices)
+        // Device connections can predate the filter or still be waiting for
+        // a SYN. Check them independently of whether Tailscale is running.
+        if includingDevices {
+            var verifiedOwners = [Int32: Bool]()
+            for (rows, proto) in [(udp, UInt8(17)), (tcp ?? [], UInt8(6))] {
+                for socket in rows where socket.pid > 0 {
+                    guard let key = DeviceKey(local: socket.local, localPort: socket.localPort,
+                                              remote: socket.remote, remotePort: socket.remotePort,
+                                              proto: proto) else { continue }
+                    if verifiedOwners[socket.pid] == nil {
+                        verifiedOwners[socket.pid] = matches([kSecGuestAttributePid as String: socket.pid] as CFDictionary,
+                                                             against: deviceRequirement)
+                    }
+                    if verifiedOwners[socket.pid] == true { result.devices.insert(key) }
+                }
+            }
+        }
+        guard hasRelay else { return result }
+        guard let tcp else { return includingDevices ? result : nil }
         result.udpAddresses = links.local.filter { address in
             bindings.contains { $0.local.count == address.count }
         }
@@ -76,7 +97,7 @@ struct TailscaleSocketSnapshot: Sendable {
     // Darwin's pcblist_n is a version-specific XNU interface. Only decode the
     // checked 64-bit layouts. Unknown, truncated and inconsistent tables
     // confer no permission. Never retain unrelated socket addresses.
-    private static func readTable(tcp: Bool, owner: Int32? = nil) -> [Socket]? {
+    private static func readTable(tcp: Bool, owner: Int32? = nil, includingDevices: Bool = false) -> [Socket]? {
         let name = tcp ? "net.inet.tcp.pcblist_n" : "net.inet.udp.pcblist_n"
         var size = 0
         guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0, size <= 16_777_216 else { return nil }
@@ -85,10 +106,10 @@ struct TailscaleSocketSnapshot: Sendable {
         guard data.withUnsafeMutableBytes({ bytes in
             sysctlbyname(name, bytes.baseAddress, &size, nil, 0)
         }) == 0, size <= data.count else { return nil }
-        return data.withUnsafeBytes { decode(UnsafeRawBufferPointer(rebasing: $0[..<size]), tcp: tcp, owner: owner) }
+        return data.withUnsafeBytes { decode(UnsafeRawBufferPointer(rebasing: $0[..<size]), tcp: tcp, owner: owner, includingDevices: includingDevices) }
     }
 
-    static func decode(_ bytes: UnsafeRawBufferPointer, tcp: Bool, owner pid: Int32? = nil) -> [Socket]? {
+    static func decode(_ bytes: UnsafeRawBufferPointer, tcp: Bool, owner pid: Int32? = nil, includingDevices: Bool = false) -> [Socket]? {
         func value(_ offset: Int) -> UInt32 { bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
         func port(_ offset: Int) -> UInt16 { UInt16(bytes[offset]) << 8 | UInt16(bytes[offset + 1]) }
         let header = 24
@@ -114,23 +135,26 @@ struct TailscaleSocketSnapshot: Sendable {
                 offset += (count + 7) & ~7
             }
             let localPort = port(address + 18), remotePort = port(address + 16)
-            guard tcp ? (remotePort == 443 || remotePort == 80) : localPort == 41641 else { continue }
+            let tailscale = tcp ? (remotePort == 443 || remotePort == 80) : localPort == 41641
+            guard tailscale || (includingDevices && remotePort >= 49152 && localPort >= 1024) else { continue }
             let owner = Int32(bitPattern: value(socket + 68))
-            if tcp, let pid, owner != pid { continue }
+            if tcp, tailscale, let pid, owner != pid { continue }
             let family = value(socket + 40)
             guard value(socket + 36) == (tcp ? IPPROTO_TCP : IPPROTO_UDP),
                   family == AF_INET || family == AF_INET6 else {
                 // An unknown TCP record cannot authorize a tuple. For UDP it
                 // could share the wildcard port, so reject the entire set.
-                if tcp { continue }
+                if tcp || !tailscale { continue }
                 return nil
             }
             let length = family == AF_INET ? 4 : 16
             let delegated = Int32(bitPattern: value(socket + 72))
+            let remote = Data(bytes[(address + 64 - length)..<(address + 64)])
+            guard tailscale || DeviceKey.isPrivate(remote) else { continue }
             rows.append(Socket(pid: delegated == 0 || delegated == owner ? owner : -1,
                                local: Data(bytes[(address + 80 - length)..<(address + 80)]),
                                localPort: localPort,
-                               remote: Data(bytes[(address + 64 - length)..<(address + 64)]),
+                               remote: remote,
                                remotePort: remotePort, options: value(socket + 20)))
         }
         return offset == end ? rows : nil
@@ -175,7 +199,7 @@ struct TailscaleSocketSnapshot: Sendable {
         return matches([kSecGuestAttributeAudit as String: token] as CFDictionary)
     }
 
-    private static func matches(_ attributes: CFDictionary) -> Bool {
+    private static func matches(_ attributes: CFDictionary, against requirement: SecRequirement? = requirement) -> Bool {
         var code: SecCode?
         guard let requirement, SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess,
               let code else { return false }
@@ -198,6 +222,71 @@ struct TailscaleSocketSnapshot: Sendable {
         guard SecRequirementCreateWithString(requirementText as CFString, [], &value) == errSecSuccess else { return nil }
         return value
     }()
+
+    private static let deviceServices = [
+        "com.apple.remoted", "com.apple.usbmuxd", "com.apple.CoreDevice.remotepairingd",
+        "com.apple.CoreDevice.CoreDeviceService"
+    ]
+    static let deviceRequirementText = "anchor apple and (" +
+        deviceServices.map { "identifier \"\($0)\"" }.joined(separator: " or ") + ")"
+
+    @available(macOS 14.4, *)
+    static let deviceProcessRequirement = try? ProcessCodeRequirement.allOf {
+        ValidationCategory(.platform)
+        SigningIdentifier.in(deviceServices)
+    }
+
+    private static let deviceRequirement: SecRequirement? = {
+        var value: SecRequirement?
+        guard SecRequirementCreateWithString(deviceRequirementText as CFString, [], &value) == errSecSuccess else { return nil }
+        return value
+    }()
+
+    static func verifiedDevice(token: Data?) -> Bool {
+        guard let token, token.count == MemoryLayout<audit_token_t>.size else { return false }
+        // Looking up a protected daemon by PID can fail in the app sandbox.
+        // Check the kernel-provided flow token directly, including PID version.
+        if #available(macOS 14.4, *), let requirement = deviceProcessRequirement,
+           let task = SecTaskCreateWithAuditToken(nil, token.withUnsafeBytes { $0.loadUnaligned(as: audit_token_t.self) }),
+           (try? SecTaskValidateForRequirement(task: task, requirement: requirement)) == true { return true }
+        return matches([kSecGuestAttributeAudit as String: token] as CFDictionary, against: deviceRequirement)
+    }
+
+    struct DeviceKey: Hashable, Sendable {
+        let local: Data
+        let localPort: UInt16
+        let remote: Data
+        let remotePort: UInt16
+        let proto: UInt8
+
+        static func isPrivate(_ ip: Data) -> Bool {
+            if ip.count == 4 {
+                return ip[0] == 10 || ip.starts(with: [192, 168]) || ip.starts(with: [169, 254])
+                    || (ip[0] == 172 && ip[1] & 0xf0 == 16)
+            }
+            return ip.count == 16 && (ip.starts(with: [0xfe, 0x80]) ||
+                (ip[0] == 0xfd && !ip.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])))
+        }
+
+        static func normalized(_ ip: Data) -> Data {
+            // Darwin embeds the interface scope in some link-local addresses.
+            guard ip.count == 16, ip.starts(with: [0xfe, 0x80]) else { return ip }
+            var result = ip
+            result[2] = 0
+            result[3] = 0
+            return result
+        }
+
+        init?(local: Data, localPort: UInt16, remote: Data, remotePort: UInt16, proto: UInt8) {
+            guard remotePort >= 49152, localPort >= 1024, proto == 6 || proto == 17,
+                  local.count == remote.count, Self.isPrivate(local), Self.isPrivate(remote) else { return nil }
+            self.local = Self.normalized(local)
+            self.remote = Self.normalized(remote)
+            self.localPort = localPort
+            self.remotePort = remotePort
+            self.proto = proto
+        }
+    }
 
     struct Key: Hashable, Sendable {
         let local: Data

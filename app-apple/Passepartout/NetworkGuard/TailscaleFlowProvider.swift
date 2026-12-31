@@ -35,8 +35,9 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
         let timer = DispatchSource.makeTimerSource(queue: sampling)
         let refresh: @Sendable () -> Void = { [registry, owner] in
             USBDeviceLinks.shared.refresh()
+            WirelessDeviceLinks.shared.refresh()
             let sampled = ContinuousClock.now
-            registry.update(owner: owner, sockets: TailscaleSocketSnapshot.capture(), sampledAt: sampled)
+            registry.update(owner: owner, sockets: TailscaleSocketSnapshot.capture(includingDevices: true), sampledAt: sampled)
         }
         refresh()
         timer.setEventHandler(handler: refresh)
@@ -66,6 +67,16 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     override func handleNewFlow(_ flow: NEFilterFlow) -> NEFilterNewFlowVerdict {
         guard let socket = flow as? NEFilterSocketFlow,
               socket.socketProtocol == IPPROTO_TCP || socket.socketProtocol == IPPROTO_UDP else { return .allow() }
+        if let device = Self.deviceKey(socket) {
+            if flow.direction == .outbound && TailscaleSocketSnapshot.verifiedDevice(token: flow.sourceProcessAuditToken) {
+                registry.recordDevice(owner: owner, id: flow.identifier, key: device)
+                let verdict = NEFilterNewFlowVerdict.allow()
+                verdict.shouldReport = true
+                verdict.statisticsReportFrequency = .medium
+                return verdict
+            }
+            registry.revokeDevice(owner: owner, matching: device)
+        }
         let key = Self.key(socket)
         let trusted = flow.direction == .outbound && TailscaleSocketSnapshot.verified(token: flow.sourceProcessAuditToken)
         if diagnostics && (trusted || key != nil) {
@@ -112,6 +123,16 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
         case .statistics: registry.refresh(owner: owner, id: flow.identifier)
         default: break
         }
+    }
+
+    private static func deviceKey(_ socket: NEFilterSocketFlow) -> TailscaleFlows.DeviceKey? {
+        guard case .hostPort(let remoteHost, let remotePort) = socket.remoteFlowEndpoint,
+              remotePort.rawValue >= 49152,
+              case .hostPort(let localHost, let localPort) = socket.localFlowEndpoint,
+              let local = address(localHost), let remote = address(remoteHost),
+              let proto = UInt8(exactly: socket.socketProtocol) else { return nil }
+        return TailscaleFlows.DeviceKey(local: local, localPort: localPort.rawValue, remote: remote,
+                                       remotePort: remotePort.rawValue, proto: proto)
     }
 
     private static func key(_ socket: NEFilterSocketFlow) -> TailscaleFlows.Key? {

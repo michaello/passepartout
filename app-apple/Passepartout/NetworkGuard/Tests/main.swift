@@ -512,3 +512,152 @@ if CommandLine.arguments.contains("--live-sockets") {
     print("Sandboxed transport checks passed, relay sockets=\(live.tcp.count), local UDP addresses=\(live.udpAddresses.count)")
     flowStore.stop(owner: flowOwner)
 }
+
+// Wi-Fi pairing and an inner CoreDevice peer, isolated from the live filter.
+let wireless = WirelessDeviceLinks.shared
+let wifi = WirelessDeviceLinks.Link(name: "en0", index: 14)
+let innerLink = WirelessDeviceLinks.Link(name: "utun15", index: 44)
+let wifiIP = IPv4Address("192.168.0.5")!.rawValue
+let phoneIP = IPv4Address("192.168.0.23")!.rawValue
+let linkIP = IPv6Address("fe80::1")!.rawValue
+let innerIP = IPv6Address("fd12:3456::2")!.rawValue
+let mask64 = Data(repeating: 255, count: 8) + Data(count: 8)
+let testLinks: [WirelessDeviceLinks.Link: [WirelessDeviceLinks.Address]] = [
+    wifi: [.init(ip: wifiIP, mask: Data([255, 255, 255, 0])), .init(ip: linkIP, mask: mask64)],
+    innerLink: [.init(ip: innerIP, mask: mask64)]
+]
+@MainActor
+func wirelessAllows(_ frame: [UInt8], _ link: WirelessDeviceLinks.Link = wifi,
+                    outbound: Bool = true, policy: NetworkGuardPolicy = attributed) -> Bool {
+    frame.withUnsafeBytes {
+        policy.allows($0, outbound: outbound, name: link.name, index: link.index, binding: binding)
+    }
+}
+func question(_ service: String) -> [UInt8] {
+    var dns: [UInt8] = [0,0,0,0,0,1,0,0,0,0,0,0]
+    for label in [service, "_tcp", "local"] {
+        dns.append(UInt8(label.utf8.count))
+        dns += label.utf8
+    }
+    return dns + [0,0,12,128,1]
+}
+func bonjour(_ dns: [UInt8], source: String = "192.168.0.5", destination: String = "224.0.0.251") -> [UInt8] {
+    var packet = ipv4(destination: destination, source: source, sourcePort: 5353, destinationPort: 5353) + dns
+    packet[22] = 255
+    writeWord(&packet, 16, packet.count - 14)
+    writeWord(&packet, 38, packet.count - 34)
+    return packet
+}
+let pairing = question("_remotepairing")
+let discover = bonjour(pairing)
+wireless.update(testLinks, at: .now)
+check(!wirelessAllows(discover), "No active socket provider")
+flowStore.start(owner: flowOwner, generation: generation)
+check(wirelessAllows(discover), "Pairing discovery")
+check(wirelessAllows(bonjour(question("_apple-mobdev2"))), "MobileDevice discovery")
+check(!wirelessAllows(discover, policy: .blockAll), "Invalid policy")
+check(!wirelessAllows(discover, .init(name: "en0", index: 15)), "Reused name")
+check(!wirelessAllows(discover, .init(name: "en1", index: 14)), "Reused index")
+check(!wirelessAllows(discover, innerLink), "No tunnel discovery")
+check(!wirelessAllows(bonjour(question("_http"))), "Unrelated discovery")
+check(!wirelessAllows(bonjour(pairing, destination: "192.168.0.23")), "Unicast query")
+check(!wirelessAllows(bonjour(pairing, source: "192.168.0.23")), "Foreign source")
+var wrongTTL = discover
+wrongTTL[22] = 254
+check(!wirelessAllows(wrongTTL), "Forwarded multicast")
+var response = pairing
+response[2] = 0x84
+response[7] = 1
+response += [192,12,0,12,0,1,0,0,0,30,0,2,192,12]
+check(!wirelessAllows(bonjour(response)), "No service advertisements")
+check(wirelessAllows(bonjour(response, source: "192.168.0.23"), outbound: false), "Local answer")
+check(wirelessAllows(bonjour(response, source: "192.168.0.23", destination: "192.168.0.5"), outbound: false), "QU reply")
+check(!wirelessAllows(bonjour(response, source: "192.168.1.23"), outbound: false), "Off-link answer")
+var mixed = question("_http")
+mixed[5] = 2
+mixed += [14] + Array("_remotepairing".utf8) + [192,18,0,12,0,1]
+check(wirelessAllows(bonjour(mixed)), "Batched compressed question")
+var cycle = pairing
+cycle[12] = 192
+cycle[13] = 12
+check(!wirelessAllows(bonjour(cycle)), "Compression cycle")
+for i in 0..<pairing.count {
+    check(!wirelessAllows(bonjour(Array(pairing.prefix(i)))), "Truncated question")
+}
+var mdns6 = transport(proto: 17, source: 5353, destination: 5353) + pairing
+writeWord(&mdns6, 4, mdns6.count)
+check(wirelessAllows(ipv6(destination: "ff02::fb", source: "fe80::1", body: mdns6)), "IPv6 pairing")
+check(!wirelessAllows(ipv6(destination: "ff02::1", source: "fe80::1", body: mdns6)), "Other group")
+let deviceID = UUID()
+let pairingTCP = ipv4(proto: 6, destination: "192.168.0.23", source: "192.168.0.5", destinationPort: 62078)
+let pairingKey = TailscaleFlows.DeviceKey(local: wifiIP, localPort: 50000, remote: phoneIP, remotePort: 62078, proto: 6)!
+check(!wirelessAllows(pairingTCP), "No port-only trust")
+check(!TailscaleSocketSnapshot.verifiedDevice(token: nil), "Missing identity")
+if #available(macOS 14.4, *) {
+    check(TailscaleSocketSnapshot.deviceProcessRequirement != nil, "Platform signing requirement")
+}
+check(!TailscaleSocketSnapshot.verifiedDevice(token: Data(count: 12)), "Truncated token")
+flowStore.recordDevice(owner: UUID(), id: deviceID, key: pairingKey)
+check(!wirelessAllows(pairingTCP), "Stale owner")
+flowStore.recordDevice(owner: flowOwner, id: deviceID, key: pairingKey)
+check(wirelessAllows(pairingTCP), "Apple device session")
+check(wirelessAllows(ipv4(proto: 6, destination: "192.168.0.5", source: "192.168.0.23",
+                          sourcePort: 62078, destinationPort: 50000), outbound: false), "Phone response")
+check(!wirelessAllows(ipv4(destination: "192.168.0.23", source: "192.168.0.5", destinationPort: 62078)), "Wrong transport")
+check(!wirelessAllows(ipv4(proto: 6, destination: "192.168.0.23", source: "192.168.0.5",
+                           sourcePort: 50001, destinationPort: 62078)), "Unrelated app")
+check(!wirelessAllows(ipv4(destination: "192.168.0.1", source: "192.168.0.5", destinationPort: 53)), "Router DNS")
+check(!wirelessAllows(ipv4(proto: 6, destination: "192.168.0.1", source: "192.168.0.5", destinationPort: 443)), "Router web")
+check(!flowStore.allowsDevice(pairingKey, generation: generation, now: .now.advanced(by: .seconds(16))), "Expired")
+flowStore.remove(owner: flowOwner, id: deviceID)
+check(!wirelessAllows(pairingTCP), "Closed flow")
+for host in ["192.168.0.0", "192.168.0.255", "192.168.1.23", "192.168.0.5"] {
+    let key = TailscaleFlows.DeviceKey(local: wifiIP, localPort: 50000, remote: IPv4Address(host)!.rawValue,
+                                       remotePort: 62078, proto: 6)!
+    flowStore.recordDevice(owner: flowOwner, id: deviceID, key: key)
+    check(!wirelessAllows(ipv4(proto: 6, destination: host, source: "192.168.0.5", destinationPort: 62078)), host)
+}
+check(TailscaleFlows.DeviceKey(local: wifiIP, localPort: 50000, remote: IPv4Address("8.8.8.8")!.rawValue,
+                               remotePort: 62078, proto: 6) == nil, "Public destination")
+let remote6 = IPv6Address("fe80::2")!.rawValue
+let scoped = IPv6Address("fe80:e::1")!.rawValue
+let linkKey = TailscaleFlows.DeviceKey(local: scoped, localPort: 50000, remote: remote6, remotePort: 58783, proto: 6)!
+flowStore.recordDevice(owner: flowOwner, id: deviceID, key: linkKey)
+check(wirelessAllows(deviceTCP), "Scoped link-local TCP")
+let quicKey = TailscaleFlows.DeviceKey(local: linkIP, localPort: 50000, remote: remote6, remotePort: 58783, proto: 17)!
+flowStore.recordDevice(owner: flowOwner, id: deviceID, key: quicKey)
+check(!wirelessAllows(deviceTCP), "Previous tuple gone")
+check(wirelessAllows(ipv6(destination: "fe80::2", source: "fe80::1",
+                          body: transport(proto: 17, destination: 58783))), "QUIC")
+let innerFrame = Array(ipv6(proto: 6, destination: "fd12:3456::1", source: "fd12:3456::2",
+                            body: transport(proto: 6, destination: 58783)).dropFirst(14))
+let innerKey = TailscaleFlows.DeviceKey(local: innerIP, localPort: 50000, remote: IPv6Address("fd12:3456::1")!.rawValue,
+                                        remotePort: 58783, proto: 6)!
+check(!wirelessAllows(innerFrame, innerLink), "Foreign tunnel")
+flowStore.recordDevice(owner: flowOwner, id: deviceID, key: innerKey)
+check(wirelessAllows(innerFrame, innerLink), "Signed device tunnel")
+check(!wirelessAllows(innerFrame, .init(name: "utun14", index: 44)), "Different tunnel")
+var deviceFixture = fixture
+writeWord(&deviceFixture, 40, 62078)
+deviceFixture.replaceSubrange(84..<88, with: phoneIP)
+deviceFixture.replaceSubrange(100..<104, with: wifiIP)
+check(deviceFixture.withUnsafeBytes { TailscaleSocketSnapshot.decode($0, tcp: true)?.isEmpty == true }, "Ordinary preflight")
+check(deviceFixture.withUnsafeBytes { TailscaleSocketSnapshot.decode($0, tcp: true, includingDevices: true)?.first?.pid == 77 },
+      "Kernel ownership candidate")
+check(deviceFixture.withUnsafeBytes {
+    TailscaleSocketSnapshot.decode($0, tcp: true, owner: -1, includingDevices: true)?.first?.pid == 77
+}, "Device independent of relay")
+check(fixture.withUnsafeBytes {
+    TailscaleSocketSnapshot.decode($0, tcp: true, owner: -1, includingDevices: true)?.isEmpty == true
+}, "Exclude unrelated HTTPS sockets")
+flowStore.update(owner: flowOwner, sockets: TailscaleSocketSnapshot(devices: [pairingKey]), sampledAt: .now)
+check(wirelessAllows(pairingTCP), "Kernel attribution before SYN")
+flowStore.revokeDevice(owner: flowOwner, matching: pairingKey)
+check(!wirelessAllows(pairingTCP), "Reused socket")
+wireless.update(testLinks, at: .now.advanced(by: .seconds(-2)))
+check(!wirelessAllows(discover) && !wirelessAllows(innerFrame, innerLink), "Stale interface")
+wireless.update(testLinks, at: .now)
+flowStore.refreshGeneration(owner: flowOwner) { "changed" }
+check(!wirelessAllows(discover) && !wirelessAllows(innerFrame, innerLink), "Retired generation")
+flowStore.stop(owner: flowOwner)
+print("Including wireless device checks: \(checks)")

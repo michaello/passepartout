@@ -62,6 +62,7 @@
 		A1B2C3D4E5F60718293A4B6E /* TunnelContext+Production.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B6C /* TunnelContext+Production.swift */; };
 		CE1AB4932F8A1CF70055BB33 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = CE1AB4922F8A1CF70055BB33 /* AppIcon.icon */; };
 		F17200000000000000000001 /* NetworkGuardPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000011; };
+		F1720000000000000000000B /* WirelessDeviceLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000019; };
 		F17200000000000000000002 /* NetworkGuardProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000012; };
 		F17200000000000000000009 /* TailscaleFlowProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000017; };
 		F1720000000000000000000A /* TailscaleSocketSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17200000000000000000018; };
@@ -203,6 +204,7 @@
 		A1B2C3D4E5F60718293A4B6C /* TunnelContext+Production.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "TunnelContext+Production.swift"; sourceTree = "<group>"; };
 		CE1AB4922F8A1CF70055BB33 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		F17200000000000000000011 /* NetworkGuardPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkGuardPolicy.swift; sourceTree = "<group>"; };
+		F17200000000000000000019 /* WirelessDeviceLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WirelessDeviceLinks.swift; sourceTree = "<group>"; };
 		F17200000000000000000012 /* NetworkGuardProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkGuardProvider.swift; sourceTree = "<group>"; };
 		F17200000000000000000017 /* TailscaleFlowProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleFlowProvider.swift; sourceTree = "<group>"; };
 		F17200000000000000000018 /* TailscaleSocketSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CommonLibraryApple/TailscaleSocketSnapshot.swift; sourceTree = SOURCE_ROOT; };
@@ -477,7 +479,7 @@
 		};
 		F17200000000000000000020 /* NetworkGuard */ = {
 			isa = PBXGroup;
-			children = (F17200000000000000000011, F17200000000000000000012, F17200000000000000000017, F17200000000000000000018, F17200000000000000000013, F17200000000000000000014, F17200000000000000000015, );
+			children = (F17200000000000000000011, F17200000000000000000019, F17200000000000000000012, F17200000000000000000017, F17200000000000000000018, F17200000000000000000013, F17200000000000000000014, F17200000000000000000015, );
 			path = NetworkGuard;
 			sourceTree = "<group>";
 		};
@@ -894,7 +896,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F17200000000000000000031 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F17200000000000000000001, F17200000000000000000002, F17200000000000000000009, F1720000000000000000000A, F17200000000000000000003, ); runOnlyForDeploymentPostprocessing = 0; };
+		F17200000000000000000031 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F17200000000000000000001, F1720000000000000000000B, F17200000000000000000002, F17200000000000000000009, F1720000000000000000000A, F17200000000000000000003, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
