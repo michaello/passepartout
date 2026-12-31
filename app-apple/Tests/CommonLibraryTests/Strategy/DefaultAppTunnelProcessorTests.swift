@@ -9,6 +9,46 @@ import Testing
 
 @MainActor
 struct DefaultAppTunnelProcessorTests {
+    @Test
+    func reconnectReadsLatestWithoutPersistingEventSnapshot() async throws {
+        let first = try makeOpenVPNProfile(otp: nil, interactive: false)
+        var builder = first.builder()
+        builder.name = "Latest revision"
+        let latest = try builder.build()
+        let installs = RecordingProfileRepository()
+        let repository = RecordingProfileRepository()
+        let strategy = FakeTunnelStrategy(delay: 100)
+        let observable = TunnelObservable(
+            tunnel: PartoutTunnel(
+                strategy: strategy,
+                willInstall: { profile in
+                    await installs.persistProfile(profile)
+                    return profile
+                },
+                environmentFactory: { @Sendable _ in SharedTunnelEnvironment(profileId: nil) }
+            ),
+            willInstall: makeProcessor(repository: repository).willInstall
+        )
+        observable.observeObjects()
+        try await strategy.install(first, connect: true, options: nil)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        func wait(_ status: TunnelStatus) async throws {
+            while observable.tunnelStatus(for: first.id) != status {
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        try await wait(.active)
+        var current = first
+        observable.onUpdate(.mixed(.shouldReconnect(.init(profile: first)))) { _ in current }
+        try await wait(.deactivating)
+        current = latest
+        observable.onUpdate(.mixed(.shouldReconnect(.init(profile: latest)))) { _ in current }
+        try await wait(.active)
+        #expect(await installs.persistedProfiles == [latest])
+        #expect(await repository.persistedProfiles.isEmpty)
+    }
+
     @Test(arguments: [OpenVPN.Credentials.OTPMethod.none, .append, .encode])
     func givenInteractiveLogin_whenConnecting_thenPersistsUpdatedProfile(method: OpenVPN.Credentials.OTPMethod) async throws {
         let original = try makeOpenVPNProfile(otp: nil, method: method)
@@ -91,7 +131,7 @@ private extension DefaultAppTunnelProcessorTests {
         )
     }
 
-    func makeOpenVPNProfile(otp: String?, method: OpenVPN.Credentials.OTPMethod = .append) throws -> Profile {
+    func makeOpenVPNProfile(otp: String?, method: OpenVPN.Credentials.OTPMethod = .append, interactive: Bool = true) throws -> Profile {
         var configuration = OpenVPN.Configuration.Builder()
         configuration.ca = OpenVPN.CryptoContainer(pem: "ca")
         configuration.remotes = [
@@ -106,7 +146,7 @@ private extension DefaultAppTunnelProcessorTests {
         let module = try OpenVPNModule.Builder(
             configurationBuilder: configuration,
             credentials: credentials,
-            isInteractive: true
+            isInteractive: interactive
         ).build()
         return try Profile.Builder(
             modules: [module],

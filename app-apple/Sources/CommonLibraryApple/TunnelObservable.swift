@@ -81,6 +81,10 @@ extension TunnelObservable {
 
     private func installAndConnect(_ connect: Bool, with preProfile: Profile, force: Bool) async throws {
         let profile = try await willInstall?(preProfile, connect, force) ?? preProfile
+        try await installPrepared(profile, connect: connect)
+    }
+
+    private func installPrepared(_ profile: Profile, connect: Bool) async throws {
         var options: [String: any Sendable] = [Options.isManualKey: true]
         if let preferences {
             let encodedPreferences = try ABI.encode(preferences.serialized())
@@ -216,17 +220,19 @@ extension TunnelObservable {
         subscriptions = [tunnelSubscription]
     }
 
-    public func onUpdate(_ event: ABI.Event) {
+    public func onUpdate(_ event: ABI.Event, latest: @escaping @MainActor (Profile.ID) -> Profile?) {
         guard case .mixed(let mixedEvent) = event else { return }
         guard case .shouldReconnect(let reconnectEvent) = mixedEvent else { return }
         let profile = reconnectEvent.profile
 
         let status = tunnelStatus(for: profile.id)
-        guard [.active, .activating].contains(status) else {
+        guard pendingTasks[profile.id] != nil || [.active, .activating].contains(status) else {
             pspLog(.app, .debug, "\tConnection is not active (\(status)), do nothing")
             return
         }
 
+        // The in-flight disconnect will pick up the latest saved revision.
+        if pendingTasks[profile.id]?.disconnecting == true { return }
         pendingTasks[profile.id]?.cancel()
         let pendingTask = PendingTask()
         pendingTasks[profile.id] = pendingTask
@@ -240,9 +246,13 @@ extension TunnelObservable {
             do {
                 pspLog(.app, .info, "\tReconnect profile \(profile.id)")
                 try await disconnect(from: profile.id)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let current = latest(profile.id) else { return }
+                pendingTask?.disconnecting = false
                 do {
-                    try await connect(to: profile)
+                    // Automatic reconnect follows a completed save. Do not write an event
+                    // snapshot back into the repository through the manual install hook.
+                    guard !current.isInteractive else { throw ABI.AppError.interactiveLogin }
+                    try await installPrepared(current, connect: true)
                 } catch ABI.AppError.interactiveLogin {
                     pspLog(.app, .info, "\tProfile \(profile.id) is interactive, do not reconnect")
                 } catch is CancellationError {
@@ -260,6 +270,7 @@ extension TunnelObservable {
 }
 
 private final class PendingTask {
+    var disconnecting = true
     var task: Task<Void, Never>?
 
     func cancel() {

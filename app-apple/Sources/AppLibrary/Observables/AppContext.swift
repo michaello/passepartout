@@ -245,7 +245,7 @@ private extension AppContext {
         }
 
         // Report all events to these.
-        tunnelObservable.onUpdate(event)
+        tunnelObservable.onUpdate(event) { [weak self] in self?.profileObservable.profile(withId: $0) }
         userPreferences.onUpdate(event)
     }
 }
