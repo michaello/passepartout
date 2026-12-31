@@ -197,6 +197,9 @@ extension AppContext {
             }
 #endif
         }
+#if os(macOS)
+        networkProtection.onDemandStrategy = tunnelStrategy
+#endif
         let tunnelProcessor = appConfiguration.makeAppTunnelProcessor(
             profileRepository: mainProfileRepository,
             extensionInstaller: sysexManager

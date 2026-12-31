@@ -55,6 +55,28 @@ struct KillSwitchTests {
         coordinator.observePacketGuard(.armed)
     }
 
+    @Test
+    func reconnectRequiresVerifiedGuardAndReadyPath() {
+        var schedule = GuardRecoverySchedule()
+        let now = ContinuousClock.now
+        #expect(schedule.next(coordinator, online: true, now: now) == .checkStall)
+        coordinator.updateTunnel(.disconnected)
+        #expect(schedule.next(coordinator, online: false, now: now) == nil)
+        #expect(schedule.next(coordinator, online: true, now: now) == .start)
+        #expect(schedule.next(coordinator, online: true, now: now) == nil)
+        #expect(schedule.next(coordinator, online: true, now: now.advanced(by: .seconds(16))) == .start)
+        coordinator.updateTunnel(.connecting)
+        #expect(schedule.next(coordinator, online: true) == nil)
+        coordinator.updateTunnel(.connected)
+        for state in [NetworkProtectionCoordinator.Enforcement.off, .unavailable, .failed, .installing, .lockdown] {
+            coordinator.observePacketGuard(state)
+            #expect(schedule.next(coordinator, online: true) == nil)
+        }
+        coordinator.observePacketGuard(.armed)
+        coordinator.requestPacketGuardDeactivation(confirmed: true)
+        #expect(schedule.next(coordinator, online: true) == nil)
+    }
+
     @available(macOS 26, *)
     private func refresh() async {
         let driver = MacNetworkGuard(app: app, group: "test", identifier: app + ".NetworkGuard",

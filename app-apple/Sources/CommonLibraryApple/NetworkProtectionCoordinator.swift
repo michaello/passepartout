@@ -36,6 +36,10 @@ public final class NetworkProtectionCoordinator {
         case confirmationRequired
     }
 
+#if os(macOS)
+    @ObservationIgnored public var onDemandStrategy: NETunnelStrategy?
+#endif
+
     public private(set) var policy: NETunnelProtection
     public private(set) var enforcement: Enforcement = .unavailable
     public private(set) var tunnel: Tunnel = .disconnected

@@ -15,6 +15,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var context: TunnelContextProtocol?
 #if os(macOS)
     private let guardTunnel = NetworkGuardTunnel()
+    private let writeRecovery = TunnelWriteRecovery()
 #endif
 
     override func startTunnel(options: [String: NSObject]? = nil) async throws {
@@ -82,6 +83,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 #if os(macOS)
         if #available(macOS 26, *), let interface = virtualInterface,
            let index = UInt32(exactly: interface.index) {
+            writeRecovery.start()
             guardTunnel.start(name: interface.name, index: index)
         }
 #endif
@@ -89,6 +91,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
     override func stopTunnel(with reason: NEProviderStopReason) async {
 #if os(macOS)
+        writeRecovery.stop()
         guardTunnel.stop()
 #endif
         guard let context else { return }
@@ -99,6 +102,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     override func cancelTunnelWithError(_ error: Error?) {
         pspLog(.app, .info, "Cancel PTP, error: \(String(describing: error))")
 #if os(macOS)
+        writeRecovery.stop()
         guardTunnel.stop()
 #endif
         context?.cancel(error)
@@ -107,6 +111,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
     override func handleAppMessage(_ messageData: Data) async -> Data? {
         guard let context else { return nil }
+#if os(macOS)
+        if TunnelWriteRecovery.isRequest(messageData) {
+            if writeRecovery.consume(messageData) {
+                pspLog(.app, .error, "WireGuard input queue stalled. Requesting a fresh On Demand tunnel.")
+                cancelTunnelWithError(POSIXError(.ENOSPC))
+            }
+            return nil
+        }
+#endif
         return await context.sendMessage(messageData)
     }
 

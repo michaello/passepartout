@@ -2,8 +2,9 @@
 
 #if os(macOS)
 import Foundation
-import OSLog
+import Network
 @preconcurrency import NetworkExtension
+import OSLog
 import Partout
 
 @MainActor
@@ -81,13 +82,21 @@ public final class MacNetworkGuard {
         self.version = version
         self.build = build
     }
+}
 
+@available(macOS 26, *)
+extension MacNetworkGuard {
     public func monitor(
         coordinator: NetworkProtectionCoordinator,
         selectedProfile: () -> Profile?
     ) async {
         coordinator.observePacketGuard(.installing)
         let logger = Logger(subsystem: app, category: "NetworkGuard")
+        let path = NWPathMonitor()
+        path.pathUpdateHandler = { _ in }
+        path.start(queue: DispatchQueue(label: "NetworkGuard.reachability"))
+        defer { path.cancel() }
+        var recovery = GuardRecoverySchedule()
         var lastState: String?
         while !Task.isCancelled {
             await refresh(coordinator: coordinator, selectedProfile: selectedProfile)
@@ -107,11 +116,24 @@ public final class MacNetworkGuard {
                       String(describing: coordinator.tunnel), manager.isEnabled, manager.providerConfiguration?.filterSockets == true,
                       manager.providerConfiguration?.filterPackets == true)
             }
+            if let strategy = coordinator.onDemandStrategy, let profile = selectedProfile(),
+               let mode = recovery.next(coordinator, online: path.currentPath.status == .satisfied),
+               let desired = try? Self.configuration(app: app, profile: profile), matches(desired) {
+                do {
+                    try await strategy.maintainOnDemand(profile, connected: mode == .checkStall,
+                                                        recoveryMessage: TunnelWriteRecovery.request())
+                } catch {
+                    logger.error("On Demand recovery deferred (code \((error as NSError).code))")
+                }
+            }
             await coordinator.waitForPacketGuardPoll()
         }
         coordinator.observePacketGuard(.unavailable)
     }
+}
 
+@available(macOS 26, *)
+extension MacNetworkGuard {
     // Extension approval and the filter preference are independent. This path
     // never saves NEFilterManager or touches the packet tunnel.
     private func checkExtension(_ coordinator: NetworkProtectionCoordinator, register: Bool) async {
