@@ -32,6 +32,12 @@ private final class TestGuard: NSObject, NSXPCListenerDelegate, GuardLiveness {
         reply(generation == "active" && !requireTunnel)
     }
 
+    func checkWasSent(_ reply: @escaping (Bool) -> Void) { reply(true) }
+
+    func beginDirectCheck(_ index: UInt32, port: UInt16, reply: @escaping (Bool) -> Void) {
+        reply(index == 14 && port == 53000)
+    }
+
     func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void) {
         stream.yield(name)
         reply(acceptTunnel && index == 30)
@@ -100,6 +106,79 @@ struct NetworkGuardIPCTests {
         coordinator.observePacketGuard(.armed)
         coordinator.requestPacketGuardActivation()
         #expect(!coordinator.takeActivationRequest())
+    }
+}
+#endif
+
+#if os(macOS)
+@MainActor
+struct NetworkCheckTests {
+    @Test
+    func requireExplicitGrantAndSentConfirmation() async {
+        let listener = NSXPCListener.anonymous()
+        let service = TestGuard()
+        listener.delegate = service
+        listener.resume()
+        defer { listener.invalidate() }
+        var calls = 0
+        for (index, port, expected) in [(14, 53000, NetworkCheck.Result.passed), (15, 53000, .blocked), (14, 53001, .blocked)] {
+            let result = await NetworkCheck.withPermit(connection: NSXPCConnection(listenerEndpoint: listener.endpoint),
+                                                       index: UInt32(index), port: UInt16(port)) {
+                calls += 1
+                return .passed
+            }
+            #expect(result == expected)
+        }
+        #expect(calls == 1)
+    }
+
+    @Test
+    func profileResultsCannotCarryOverAcrossConnections() {
+        let session = UUID()
+        let original = NetworkCheck.Session(Data("utun6:26:\(session)".utf8))
+        #expect(original != nil)
+        #expect(original != NetworkCheck.Session(Data("utun6:26:\(UUID())".utf8)))
+        #expect(original != NetworkCheck.Session(Data("utun6:25:\(session)".utf8)))
+        for invalid in ["en0:14", "utun6:0", "utun:1", "utun6:1:extra"] {
+            #expect(NetworkCheck.Session(Data("\(invalid):\(session)".utf8)) == nil)
+        }
+        #expect(NetworkCheck.combined(.passed, .passed) == .passed)
+        #expect(NetworkCheck.combined(.passed, .failed) == .partial)
+        #expect(NetworkCheck.combined(.failed, .failed) == .failed)
+        #expect(NetworkCheck.combined(.failed, .uncertain) == .uncertain)
+        var history = NetworkCheck.History()
+        let old = UUID()
+        let recent = UUID()
+        history.record(id: old, name: "AU-285", result: .failed)
+        history.record(id: recent, name: "AU-133", result: .passed)
+        history.record(id: recent, name: "AU-133", result: .uncertain)
+        #expect(history.entries.map(\.id) == [recent, old])
+        #expect(history.entries[0].line.contains("AU-133   2/2"))
+        #expect(history.entries[1].line.contains("AU-285   0/2"))
+        history.record(id: old, name: "AU-285", result: .partial)
+        #expect(history.entries.map(\.id) == [old, recent])
+        #expect(history.entries[0].line.contains("1/2"))
+        for _ in 0..<7 { history.record(id: UUID(), name: "test", result: .passed) }
+        #expect(history.entries.count == 5)
+    }
+
+    @Test
+    func distinguishUncertainRoutesAndServiceOutages() {
+        typealias Outcome = NetworkCheck.Result
+        let pairs: [((Outcome, Outcome), String)] = [
+            ((.passed, .failed), "Wi-Fi worked, the VPN check failed"),
+            ((.passed, .skipped), "Direct Wi-Fi access works"),
+            ((.passed, .passed), "Both paths reached Cloudflare"),
+            ((.failed, .failed), "Internet access could not be confirmed"),
+            ((.blocked, .failed), "Direct connection could not be verified"),
+            ((.failed, .passed), "The VPN works")
+        ]
+        for ((wifi, vpn), title) in pairs {
+            let report = NetworkCheck.report(wifi: wifi, tunnel: vpn, changed: false)
+            #expect(report.title == title)
+            #expect(report.details.contains("carrier"))
+            #expect(NetworkCheck.report(wifi: wifi, tunnel: vpn, changed: true).title == "Network changed during the check")
+        }
     }
 }
 #endif

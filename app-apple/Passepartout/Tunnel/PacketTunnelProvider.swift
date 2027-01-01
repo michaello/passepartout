@@ -15,6 +15,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var context: TunnelContextProtocol?
 #if os(macOS)
     private let guardTunnel = NetworkGuardTunnel()
+    private let checkSession = UUID()
     private let writeRecovery = TunnelWriteRecovery()
 #endif
 
@@ -112,6 +113,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     override func handleAppMessage(_ messageData: Data) async -> Data? {
         guard let context else { return nil }
 #if os(macOS)
+        if messageData == NetworkCheck.interfaceRequest {
+            guard #available(macOS 26, *), let interface = virtualInterface else { return nil }
+            return Data("\(interface.name):\(interface.index):\(checkSession.uuidString)".utf8)
+        }
         if TunnelWriteRecovery.isRequest(messageData) {
             if writeRecovery.consume(messageData) {
                 pspLog(.app, .error, "WireGuard input queue stalled. Requesting a fresh On Demand tunnel.")

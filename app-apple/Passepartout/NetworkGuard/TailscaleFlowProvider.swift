@@ -67,6 +67,21 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     override func handleNewFlow(_ flow: NEFilterFlow) -> NEFilterNewFlowVerdict {
         guard let socket = flow as? NEFilterSocketFlow,
               socket.socketProtocol == IPPROTO_TCP || socket.socketProtocol == IPPROTO_UDP else { return .allow() }
+        if socket.socketProtocol == IPPROTO_TCP,
+           case .hostPort(let remoteHost, let remotePort) = socket.remoteFlowEndpoint,
+           remotePort.rawValue == 443, Self.address(remoteHost) == DirectCheckPermit.destination,
+           case .hostPort(let localHost, let localPort) = socket.localFlowEndpoint,
+           let local = Self.address(localHost) {
+            let pid = flow.sourceProcessAuditToken.flatMap { data -> pid_t? in
+                guard flow.direction == .outbound, data.count == MemoryLayout<audit_token_t>.size else { return nil }
+                return data.withUnsafeBytes { audit_token_to_pid($0.loadUnaligned(as: audit_token_t.self)) }
+            }
+            if DirectCheckPermit.shared.identify(flow: flow.identifier, pid: pid, local: local, port: localPort.rawValue) {
+                let verdict = NEFilterNewFlowVerdict.allow()
+                verdict.shouldReport = true
+                return verdict
+            }
+        }
         if let device = Self.deviceKey(socket) {
             if flow.direction == .outbound && TailscaleSocketSnapshot.verifiedDevice(token: flow.sourceProcessAuditToken) {
                 registry.recordDevice(owner: owner, id: flow.identifier, key: device)
@@ -119,7 +134,9 @@ final class TailscaleFlowProvider: NEFilterDataProvider {
     override func handle(_ report: NEFilterReport) {
         guard let flow = report.flow else { return }
         switch report.event {
-        case .flowClosed: registry.remove(owner: owner, id: flow.identifier)
+        case .flowClosed:
+            DirectCheckPermit.shared.close(flow: flow.identifier)
+            registry.remove(owner: owner, id: flow.identifier)
         case .statistics: registry.refresh(owner: owner, id: flow.identifier)
         default: break
         }

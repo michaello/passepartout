@@ -53,6 +53,76 @@ final class USBDeviceLinks: @unchecked Sendable {
     }
 }
 
+// One user-initiated TLS handshake. The signed XPC client chooses a port
+// before connecting. The socket provider must independently identify that
+// same process and port. No wildcard, DNS, or general network exception.
+final class DirectCheckPermit: @unchecked Sendable {
+    static let shared = DirectCheckPermit()
+    static let destination = Data([1, 1, 1, 1])
+    private struct Request {
+        let owner: UUID
+        let pid: pid_t
+        let generation: String
+        let index: UInt32
+        let port: UInt16
+        let until: ContinuousClock.Instant
+        var flow: UUID?
+        var local: Data?
+        var sent = false
+    }
+
+    private let lock = NSLock()
+    private var request: Request?
+
+    func begin(owner: UUID, pid: pid_t, generation: String, index: UInt32, port: UInt16,
+               now: ContinuousClock.Instant = .now) -> Bool {
+        lock.withLock {
+            guard pid > 0, !generation.isEmpty, index > 0, port >= 49152 else { return false }
+            if let request, request.until > now { return false }
+            request = Request(owner: owner, pid: pid, generation: generation, index: index,
+                              port: port, until: now.advanced(by: .seconds(8)))
+            return true
+        }
+    }
+
+    func identify(flow: UUID, pid: pid_t?, local: Data, port: UInt16) -> Bool {
+        lock.withLock {
+            guard let current = request, current.port == port, current.until > .now else { return false }
+            guard current.pid == pid, current.flow == nil, local.count == 4,
+                  local[0] != 0, local[0] != 127, local[0] < 224 else {
+                request = nil
+                return false
+            }
+            request?.flow = flow
+            request?.local = local
+            return true
+        }
+    }
+
+    func allows(link: WirelessDeviceLinks.Link, local: Data, port: UInt16,
+                outbound: Bool, generation: String, now: ContinuousClock.Instant = .now) -> Bool {
+        lock.withLock {
+            guard let current = request, current.generation == generation, current.until > now,
+                  current.index == link.index, link.name.hasPrefix("en"), current.local == local,
+                  current.port == port, current.flow != nil, outbound || current.sent else { return false }
+            if outbound { request?.sent = true }
+            return true
+        }
+    }
+
+    func close(flow: UUID) {
+        lock.withLock { if request?.flow == flow { request?.local = nil } }
+    }
+
+    func wasSent(owner: UUID) -> Bool {
+        lock.withLock { request?.owner == owner && request?.sent == true }
+    }
+
+    func revoke(owner: UUID) {
+        lock.withLock { if request?.owner == owner { request = nil } }
+    }
+}
+
 /// An interface number can be reused. Scope the binding to the authenticated
 /// XPC connection and revoke it as soon as that connection goes away.
 final class TunnelBinding: @unchecked Sendable {
@@ -282,6 +352,10 @@ struct NetworkGuardPolicy {
         guard let generation else { return false }
         let local = Data(packet[outbound ? source : destination])
         let localPort = word(transport, outbound ? 0 : 2)
+        if let link, !inner, proto == 6, port == 443, remote == DirectCheckPermit.destination,
+           TailscaleFlows.shared.running(generation: generation),
+           DirectCheckPermit.shared.allows(link: link, local: local, port: localPort,
+                                           outbound: outbound, generation: generation) { return true }
         if let link, WirelessDeviceLinks.shared.allows(link, local: local, localPort: localPort,
                 remote: remote, remotePort: port, proto: proto, outbound: outbound,
                 hops: packet[addresses.count == 8 ? 8 : 7], transport: transport, generation: generation) {

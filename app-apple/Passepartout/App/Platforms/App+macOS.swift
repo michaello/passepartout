@@ -16,6 +16,12 @@ extension AppDelegate: NSApplicationDelegate {
         if #available(macOS 26, *), !AppCommandLine.contains(.uiTesting),
            let guardDriver = MacNetworkGuard(),
            let coordinator = context.tunnelObservable.networkProtection {
+            coordinator.checkProfile = { [weak context] in
+                guard let context, let pair = context.tunnelObservable.activeProfiles.first,
+                      context.tunnelObservable.activeProfiles.count == 1, pair.value.status == .connected,
+                      let profile = context.profileObservable.profile(withId: pair.key) else { return nil }
+                return (profile.id, profile.name)
+            }
             Task { [context] in
                 await guardDriver.monitor(coordinator: coordinator) {
                     guard let id = context.tunnelObservable.activeProfiles.keys.first else { return nil }

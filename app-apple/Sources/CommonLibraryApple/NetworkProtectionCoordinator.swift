@@ -38,6 +38,17 @@ public final class NetworkProtectionCoordinator {
 
 #if os(macOS)
     @ObservationIgnored public var onDemandStrategy: NETunnelStrategy?
+    public private(set) var checkingNetwork = false
+
+    @ObservationIgnored public var checkProfile: () -> (id: Profile.ID, name: String)? = { nil }
+    @ObservationIgnored var checks = NetworkCheck.History()
+
+    public func checkNetwork(includeDirect: Bool) async -> NetworkCheck.Report? {
+        guard !checkingNetwork, !isDisablingPacketGuard else { return nil }
+        checkingNetwork = true
+        defer { checkingNetwork = false }
+        return await NetworkCheck.run(self, includeDirect: includeDirect)
+    }
 #endif
 
     public private(set) var policy: NETunnelProtection

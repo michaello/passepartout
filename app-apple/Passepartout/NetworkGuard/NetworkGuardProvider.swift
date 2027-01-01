@@ -3,6 +3,7 @@
 import Foundation
 import Network
 import NetworkExtension
+import Security
 import os
 
 final class NetworkGuardProvider: NEFilterPacketProvider {
@@ -95,6 +96,10 @@ private final class PacketObservations {
 private protocol GuardLiveness {
     @objc(verifyGeneration:requireTunnel:reply:)
     func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void)
+    @objc(checkWasSent:)
+    func checkWasSent(_ reply: @escaping (Bool) -> Void)
+    @objc(beginDirectCheck:port:reply:)
+    func beginDirectCheck(_ index: UInt32, port: UInt16, reply: @escaping (Bool) -> Void)
     @objc(bindTunnel:index:reply:)
     func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void)
 }
@@ -102,6 +107,8 @@ private protocol GuardLiveness {
 private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
     private weak var provider: NetworkGuardProvider?
     private let listener: NSXPCListener
+    private let originalClients: String
+    private let checkClient: String
     private let binding: TunnelBinding
     private let policy: LiveGuardPolicy
     private let lock = NSLock()
@@ -120,18 +127,33 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
         self.provider = provider
         self.policy = policy
         listener = NSXPCListener(machServiceName: service)
-        super.init()
         let client = identifier.dropLast(suffix.count)
-        listener.setConnectionCodeSigningRequirement(
-            "anchor apple generic and (identifier \"\(client)\" or identifier \"\(client).Tunnel\") and certificate leaf[subject.OU] = \"\(team)\""
-        )
+        let signer = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        originalClients = "\(signer) and (identifier \"\(client)\" or identifier \"\(client).Tunnel\")"
+        checkClient = "\(signer) and identifier \"\(client).NetworkCheck\""
+        super.init()
         listener.delegate = self
         listener.resume()
     }
 
+    private func isCheckClient(_ pid: pid_t) -> Bool {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(checkClient as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        // PID lookup only selects a role. XPC authenticates every message
+        // against that role before dispatch, including after PID reuse.
+        let pid = connection.processIdentifier
+        let cli = isCheckClient(pid)
+        connection.setCodeSigningRequirement(cli ? checkClient : originalClients)
         connection.exportedInterface = NSXPCInterface(with: GuardLiveness.self)
-        let peer = GuardPeer(service: self, binding: binding)
+        let peer = GuardPeer(service: self, binding: cli ? nil : binding, pid: pid)
         connection.exportedObject = peer
         connection.invalidationHandler = { peer.invalidate() }
         connection.interruptionHandler = { peer.invalidate() }
@@ -155,6 +177,14 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
         reply(lock.withLock { active })
     }
 
+    func beginDirectCheck(owner: UUID, pid: pid_t, index: UInt32, port: UInt16) -> Bool {
+        guard lock.withLock({ active }), provider?.packetHandler != nil,
+              let generation = policy.current.generation,
+              TailscaleFlows.shared.running(generation: generation) else { return false }
+        return DirectCheckPermit.shared.begin(owner: owner, pid: pid, generation: generation,
+                                              index: index, port: port)
+    }
+
     func stop() {
         let pending = lock.withLock {
             active = false
@@ -167,30 +197,45 @@ private final class GuardLivenessService: NSObject, NSXPCListenerDelegate {
 
 private final class GuardPeer: NSObject, GuardLiveness, @unchecked Sendable {
     private let service: GuardLivenessService
-    private let binding: TunnelBinding
+    private let binding: TunnelBinding?
     private let owner = UUID()
     private let lock = NSLock()
     private var valid = true
 
-    init(service: GuardLivenessService, binding: TunnelBinding) {
+    private let pid: pid_t
+
+    init(service: GuardLivenessService, binding: TunnelBinding?, pid: pid_t) {
+        self.pid = pid
         self.service = service
         self.binding = binding
     }
 
     func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void) {
+        guard binding != nil else { reply(false); return }
         service.verifyGeneration(generation, requireTunnel: requireTunnel, reply: reply)
+    }
+
+    func checkWasSent(_ reply: @escaping (Bool) -> Void) {
+        reply(DirectCheckPermit.shared.wasSent(owner: owner))
+    }
+
+    func beginDirectCheck(_ index: UInt32, port: UInt16, reply: @escaping (Bool) -> Void) {
+        reply(lock.withLock {
+            valid && service.beginDirectCheck(owner: owner, pid: pid, index: index, port: port)
+        })
     }
 
     func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void) {
         reply(lock.withLock {
-            valid && if_nametoindex(name) == index && binding.bind(owner: owner, name: name, index: index)
+            valid && if_nametoindex(name) == index && binding?.bind(owner: owner, name: name, index: index) == true
         })
     }
 
     func invalidate() {
         lock.withLock {
             valid = false
-            binding.revoke(owner: owner)
+            binding?.revoke(owner: owner)
+            DirectCheckPermit.shared.revoke(owner: owner)
         }
     }
 }

@@ -1,0 +1,47 @@
+#!/bin/zsh
+set -eu
+umask 077
+root=${0:A:h:h}
+app="$root/app-apple"
+common="$app/Sources/CommonLibraryApple"
+guard="$app/Passepartout/NetworkGuard"
+cache="$HOME/Library/Caches/com.crispytoast.Passepartout.VPNCheck"
+binary="$cache/vpncheck"
+identifier=com.crispytoast.Passepartout.NetworkCheck
+requirement="anchor apple generic and identifier \"$identifier\" and certificate leaf[subject.OU] = \"U7F9A739R2\""
+sources=("$common/NetworkCheck.swift" "$common/NetworkGuardProbe.swift" "$root/scripts/vpncheck-src/CLI.swift" "$root/scripts/vpncheck-src/Offline.swift")
+/bin/mkdir -p "$cache"
+if [[ "${1-}" == policy-test ]]; then
+    dir=$(/usr/bin/mktemp -d "$cache/policy.XXXXXXXX")
+    trap '/bin/rm -f "$dir/check"; /bin/rmdir "$dir"' EXIT
+    /usr/bin/nice -n 15 /usr/bin/swiftc -j 2 -swift-version 6 "$guard/NetworkGuardPolicy.swift" \
+        "$guard/WirelessDeviceLinks.swift" "$common/TailscaleSocketSnapshot.swift" \
+        "$common/NetworkGuardPrototypeConfiguration.swift" "$guard/Tests/main.swift" -o "$dir/check"
+    "$dir/check"
+    exit
+fi
+
+if [[ "${1-}" == build || ! -x "$binary" ]]; then
+    dir=$(/usr/bin/mktemp -d "$cache/build.XXXXXXXX")
+    trap '/bin/rm -f "$dir/vpncheck"; /bin/rmdir "$dir"' EXIT
+    /usr/bin/nice -n 15 /usr/bin/swiftc -j 2 -swift-version 6 -DVPNCHECK_CLI \
+        "${sources[@]}" -o "$dir/vpncheck"
+    # Sign only the standalone checker. Never touch the app or its settings.
+    identity="${VPNCHECK_SIGN_IDENTITY:-374ADFA7F03A2ED0A0720E9C65F441E582EA8861}"
+    /usr/bin/codesign --force --sign "$identity" --options runtime --identifier "$identifier" "$dir/vpncheck"
+    /usr/bin/codesign --verify --strict -R="$requirement" "$dir/vpncheck"
+    "$dir/vpncheck" self-test
+    /bin/mv -f "$dir/vpncheck" "$binary"
+    if [[ "${1-}" == build ]]; then
+        print "Signed CLI ready. No app build required."
+        exit
+    fi
+fi
+for input in "${sources[@]}"; do
+    if [[ "$input" -nt "$binary" ]]; then
+        print -u2 "Checker source changed. Run vpncheck build to compile it."
+        exit 2
+    fi
+done
+/usr/bin/codesign --verify --strict -R="$requirement" "$binary"
+"$binary" "$@"

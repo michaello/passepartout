@@ -8,6 +8,10 @@ import Foundation
 protocol GuardLiveness {
     @objc(verifyGeneration:requireTunnel:reply:)
     func verifyGeneration(_ generation: String, requireTunnel: Bool, reply: @escaping (Bool) -> Void)
+    @objc(checkWasSent:)
+    func checkWasSent(_ reply: @escaping (Bool) -> Void)
+    @objc(beginDirectCheck:port:reply:)
+    func beginDirectCheck(_ index: UInt32, port: UInt16, reply: @escaping (Bool) -> Void)
     @objc(bindTunnel:index:reply:)
     func bindTunnel(_ name: String, index: UInt32, reply: @escaping (Bool) -> Void)
 }

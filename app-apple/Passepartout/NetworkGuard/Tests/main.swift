@@ -661,3 +661,54 @@ flowStore.refreshGeneration(owner: flowOwner) { "changed" }
 check(!wirelessAllows(discover) && !wirelessAllows(innerFrame, innerLink), "Retired generation")
 flowStore.stop(owner: flowOwner)
 print("Including wireless device checks: \(checks)")
+
+// A signed caller and its own single TCP socket must agree on one port.
+// No operation here creates a real connection.
+let directPermit = DirectCheckPermit.shared
+let checkOwner = UUID()
+let checkFlow = UUID()
+let checkTime = ContinuousClock.now
+let checkFrame = ipv4(proto: 6, destination: "1.1.1.1", source: "192.168.0.5", sourcePort: 53000, destinationPort: 443)
+let checkReply = ipv4(proto: 6, destination: "192.168.0.5", source: "1.1.1.1", sourcePort: 443, destinationPort: 53000)
+flowStore.start(owner: flowOwner, generation: generation)
+check(!wirelessAllows(checkFrame), "No direct access by default")
+check(!directPermit.begin(owner: checkOwner, pid: 7, generation: generation, index: 14, port: 443), "Privileged port")
+check(!directPermit.begin(owner: checkOwner, pid: 0, generation: generation, index: 14, port: 53000), "Invalid owner")
+check(directPermit.begin(owner: checkOwner, pid: 7, generation: generation, index: 14, port: 53000), "Begin check")
+check(!wirelessAllows(checkFrame), "No access without socket attribution")
+check(!directPermit.identify(flow: checkFlow, pid: 8, local: wifiIP, port: 53000), "Different process")
+check(!directPermit.identify(flow: checkFlow, pid: 7, local: wifiIP, port: 53000), "Conflicting tuple revoked")
+check(directPermit.begin(owner: checkOwner, pid: 7, generation: generation, index: 14, port: 53000, now: checkTime), "Retry")
+check(!directPermit.begin(owner: UUID(), pid: 8, generation: generation, index: 14, port: 53000), "No parallel grant")
+check(directPermit.identify(flow: checkFlow, pid: 7, local: wifiIP, port: 53000), "Verified socket")
+check(!wirelessAllows(checkReply, outbound: false), "Cannot initiate inbound")
+check(!directPermit.wasSent(owner: checkOwner), "No packet yet")
+check(!wirelessAllows(checkFrame, .init(name: "en1", index: 16)), "Another link")
+check(!wirelessAllows(checkFrame, policy: .blockAll), "Invalid policy")
+check(!allows(attributed, checkFrame), "No link identity")
+check(wirelessAllows(checkFrame), "Only the exact TCP connection")
+check(directPermit.wasSent(owner: checkOwner), "Check admitted")
+check(!directPermit.wasSent(owner: UUID()), "Private permit status")
+check(wirelessAllows(checkReply, outbound: false), "Matching response")
+for frame in [
+    ipv4(proto: 6, destination: "1.1.1.2", source: "192.168.0.5", sourcePort: 53000, destinationPort: 443),
+    ipv4(proto: 6, destination: "1.1.1.1", source: "192.168.0.6", sourcePort: 53000, destinationPort: 443),
+    ipv4(proto: 6, destination: "1.1.1.1", source: "192.168.0.5", sourcePort: 53001, destinationPort: 443),
+    ipv4(proto: 6, destination: "1.1.1.1", source: "192.168.0.5", sourcePort: 53000, destinationPort: 53),
+    ipv4(proto: 17, destination: "1.1.1.1", source: "192.168.0.5", sourcePort: 53000, destinationPort: 443)
+] { check(!wirelessAllows(frame), "Different host, local IP, port, DNS or UDP") }
+check(!directPermit.allows(link: wifi, local: wifiIP, port: 53000, outbound: true, generation: "other"), "Policy replaced")
+check(!directPermit.allows(link: wifi, local: wifiIP, port: 53000, outbound: true, generation: generation,
+                           now: checkTime.advanced(by: .seconds(8))), "Hard expiry")
+directPermit.revoke(owner: UUID())
+check(wirelessAllows(checkFrame), "Unrelated XPC disconnect")
+directPermit.close(flow: checkFlow)
+check(!wirelessAllows(checkFrame) && directPermit.wasSent(owner: checkOwner), "Close invalidates port")
+directPermit.revoke(owner: checkOwner)
+check(!directPermit.wasSent(owner: checkOwner), "Client exit clears status")
+check(directPermit.begin(owner: checkOwner, pid: 7, generation: generation, index: 14, port: 53000), "New client")
+check(directPermit.identify(flow: checkFlow, pid: 7, local: wifiIP, port: 53000), "New socket")
+directPermit.revoke(owner: checkOwner)
+check(!wirelessAllows(checkFrame), "No grant after XPC invalidation")
+flowStore.stop(owner: flowOwner)
+print("Including one-shot connectivity checks: \(checks)")

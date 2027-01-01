@@ -1656,6 +1656,7 @@
 				EXECUTABLE_NAME = NetworkGuard;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
+				OTHER_LDFLAGS = "$(inherited) -lbsm";
 				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
 				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -1677,6 +1678,7 @@
 				EXECUTABLE_NAME = NetworkGuard;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
+				OTHER_LDFLAGS = "$(inherited) -lbsm";
 				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
 				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -1698,6 +1700,7 @@
 				EXECUTABLE_NAME = NetworkGuard;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Passepartout/NetworkGuard/NetworkGuard.plist;
+				OTHER_LDFLAGS = "$(inherited) -lbsm";
 				INFOPLIST_KEY_CFBundleDisplayName = "Passepartout Network Guard";
 				INFOPLIST_KEY_NSSystemExtensionUsageDescription = "Blocks traffic outside the selected VPN. Requires permission to filter network traffic.";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;

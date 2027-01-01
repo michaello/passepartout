@@ -61,6 +61,43 @@ public struct KillSwitchControl: View {
             }
         }
         Toggle("Show Kill Switch Banner", isOn: settings.binding(\.showsKillSwitchBanner))
+        Button("Test Current VPN") { checkInternet(includeDirect: false) }
+            .disabled(coordinator.tunnel != .connected || coordinator.checkingNetwork)
+        Button("Compare VPN and Wi-Fi…") { checkInternet(includeDirect: true) }
+            .disabled(coordinator.checkingNetwork || coordinator.isDisablingPacketGuard)
+        if coordinator.checkingNetwork {
+            Text("Checking internet connection…")
+        }
+    }
+
+    private func checkInternet(includeDirect: Bool) {
+        Task { @MainActor in
+            guard !coordinator.checkingNetwork else { return }
+            @MainActor func present(_ report: NetworkCheck.Report) {
+                let alert = NSAlert()
+                alert.messageText = report.title
+                alert.informativeText = report.details
+                NSApp.activate()
+                alert.runModal()
+            }
+            if !includeDirect {
+                if let result = await coordinator.checkNetwork(includeDirect: false) { present(result) }
+                return
+            }
+            if let issue = NetworkCheck.localIssue() {
+                present(issue)
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Test Wi-Fi outside the VPN once?"
+            alert.informativeText = "Passepartout will contact Cloudflare (1.1.1.1) directly over Wi-Fi and test Cloudflare and Google through the current VPN if connected. Cloudflare can see your public IP. Only secure handshakes are sent. The VPN and kill switch settings stay unchanged."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Run Check")
+            NSApp.activate()
+            guard alert.runModal() == .alertSecondButtonReturn,
+                  let result = await coordinator.checkNetwork(includeDirect: true) else { return }
+            present(result)
+        }
     }
 
     private func confirmDisable() {
